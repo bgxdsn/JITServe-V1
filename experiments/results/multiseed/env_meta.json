@@ -1,0 +1,18 @@
+{
+  "vllm_git_sha": "ebaa329023d19cc974900d76348f9c05d30fdcd0",
+  "vllm_git_branch": "feature/jitserve-v1-integration",
+  "vllm_source_path": "/home/jhb/vllm-opt/vllm-src",
+  "jitserve_git_sha": null,
+  "gpu": {
+    "name": "NVIDIA GeForce RTX 5060 Laptop GPU",
+    "memory_mib": 8151,
+    "driver": "616.56"
+  },
+  "versions": {
+    "python": "3.12.16",
+    "torch": "2.14.0+cu132",
+    "cuda": "13.2",
+    "vllm": "0.35.0",
+    "vllm_source": "/home/jhb/vllm-opt/vllm-src/vllm"
+  }
+}

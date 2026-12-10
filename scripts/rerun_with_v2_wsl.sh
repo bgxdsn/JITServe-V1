@@ -8,12 +8,22 @@ SCRIPTS=$ROOT/scripts
 RESULTS=$ROOT/bench-results/jitserve/v2
 PY=$VENV/bin/python
 TRACE=$RESULTS/trace_r2_s1.jsonl
-RATE=2.0
-COUNT=40
-SEED=1
-SLACK=4.0
+RATE=${RATE:-2.0}
+COUNT=${COUNT:-40}
+SEED=${SEED:-1}
+SLACK=${SLACK:-4.0}
+EXPECT_VLLM_SHA=${EXPECT_VLLM_SHA:-}
 
 mkdir -p "$RESULTS"
+
+# Fail fast if the source tree is not the expected fork commit.
+if [ -n "$EXPECT_VLLM_SHA" ]; then
+  "$PY" "$SCRIPTS/collect_env_meta.py" --expect-vllm-sha "$EXPECT_VLLM_SHA" \
+    > "$RESULTS/env_meta.json"
+else
+  "$PY" "$SCRIPTS/collect_env_meta.py" > "$RESULTS/env_meta.json"
+fi
+cat "$RESULTS/env_meta.json"
 
 stop_server() {
   pkill -f 'vllm serve' 2>/dev/null || true

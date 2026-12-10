@@ -1,0 +1,55 @@
+{
+  "output": "/home/jhb/vllm-opt/bench-results/jitserve/multiseed/fcfs_s2.jsonl",
+  "requests": 40,
+  "succeeded": 40,
+  "slo_met": 13,
+  "slo_attainment": 0.325,
+  "goodput_tokens": 1536,
+  "total_output_tokens": 6464,
+  "client_scheduling_delay_p95_ms": 1.6686978506186267,
+  "client_wake_jitter_p95_ms": 1.651904150367044,
+  "response_header_to_first_token_p95_ms": 3670.829610400142,
+  "server_queue_time_p50_ms": 1391.6526070006512,
+  "server_queue_time_p95_ms": 3609.733668500121,
+  "server_ttft_p95_ms": 73.86086930046066,
+  "server_generation_time_p95_ms": 5411.165521049769,
+  "dispatch_to_headers_p95_ms": 10.512311500224293,
+  "e2e_from_target_p95_ms": 8264.755200599666,
+  "validation": {
+    "requests": 40,
+    "succeeded": 40,
+    "with_output_tokens": 40,
+    "coverage_server_queue_time": 1.0,
+    "coverage_server_ttft": 1.0,
+    "coverage_server_generation_time": 1.0,
+    "ok": true,
+    "problems": []
+  },
+  "environment": {
+    "vllm_git_sha": "ebaa329023d19cc974900d76348f9c05d30fdcd0",
+    "vllm_git_branch": "feature/jitserve-v1-integration",
+    "vllm_source_path": "/home/jhb/vllm-opt/vllm-src",
+    "jitserve_git_sha": null,
+    "gpu": {
+      "name": "NVIDIA GeForce RTX 5060 Laptop GPU",
+      "memory_mib": 8151,
+      "driver": "616.56"
+    },
+    "versions": {
+      "python": "3.12.16",
+      "torch": "2.14.0+cu132",
+      "cuda": "13.2",
+      "vllm": "0.35.0",
+      "vllm_source": "/home/jhb/vllm-opt/vllm-src/vllm"
+    }
+  },
+  "run": {
+    "seed": 2,
+    "trace_file": "trace_r2.0_s2.jsonl",
+    "trace_requests": 40,
+    "trace_first_offset": 1.562172428,
+    "trace_last_offset": 32.142944809,
+    "timestamp": "2026-12-10T23:22:23.556121+08:00"
+  },
+  "server_args": "--dtype half --max-model-len 2048 --gpu-memory-utilization 0.75 --max-num-seqs 4 --enforce-eager --enable-per-request-metrics"
+}

@@ -23,21 +23,29 @@
 
 ## 实验结果摘要
 
-**最终数据采用 benchmark v2**：同一份预生成 Trace、以 Trace 预定到达时刻为唯一 SLO 起点、异步精确派发、服务端排队取真实 per-request metrics（`--enable-per-request-metrics` 的 `queue_time_ms`）。主实验（λ=2.0, N=40, seed=1, slack=4.0）：
+**最终结论采用多 seed 配对实验（benchmark v2）**：同一负载参数（λ=2.0、40 请求）、每个 seed 内 FCFS/GMAX 共享同一份 Trace；以 Trace 预定到达时刻为唯一 SLO 起点；服务端排队取真实 per-request `queue_time_ms`；每次运行含完整性校验（40/40 请求成功、三项指标覆盖率 100%）。
+
+**3 个 seed 配对均值 [min, max]**：
 
 | 指标 | FCFS | GMAX | 变化 |
 | --- | --- | --- | --- |
-| SLO 达成率 | 0.400 | **0.700** | **+30.0 pp** |
-| Goodput (tokens) | 1600 | **2880** | **+80.0%** |
-| 客户端调度延迟 P95 | 2.04 ms | 2.13 ms | 两者一致，无排队 |
-| 服务端排队 P50（真实） | 1545 ms | **486 ms** | **-68.6%** |
-| 服务端排队 P95（真实） | 8979 ms | **8254 ms** | -8.1% |
-| 服务端生成耗时 P95 | 6251 ms | **5704 ms** | -8.7% |
-| E2E P95（从目标到达） | 12312 ms | 13204 ms | +7.2% |
+| SLO 达成率 | 0.342 [0.275, 0.425] | **0.533 [0.350, 0.650]** | **+19.2 pp**（3/3 seed 全胜） |
+| Goodput (tokens) | 1472 [1152, 1728] | **2197 [1600, 2624]** | **+49.3%**（3/3 seed 全胜） |
+| 服务端排队 P50 | 1691 ms | **907 ms** | **-46.4%**（3/3 seed 全胜） |
+| 服务端排队 P95 | 6193 ms | 10807 ms | **+74.5%**（3/3 变差） |
+| E2E P95 | 9531 ms | 15233 ms | **+59.8%**（3/3 变差） |
 
-**结论**：使用真实服务端指标后，GMAX 的收益清晰——SLO 达成率 +30pp、Goodput +80%，服务端排队 P50 下降 68.6%，生成耗时也下降。E2E P95 略差 7.2%，是少数长请求被推迟的代价。可核验数据已入库：`experiments/results/v2/{trace_r2_s1.jsonl, fcfs_v2.jsonl, gmax_v2.jsonl, *_summary.json}`，数字可逐条复算。
+**客观结论**：GMAX 稳定提升 SLO 达成率、Goodput 与**中位数**排队，但**尾延迟显著变差**。这是 Goodput 导向调度的真实权衡：优先满足紧急/短请求，长请求被推迟。收益与代价在 3 个 seed 上方向完全一致，说明不是噪声。
 
-> v1 benchmark（线程池派发、`deadline_slack` 起点、误用"响应头到首 Token"当排队）的 +20.7%/+12.5pp 已作废，不再作为结论；v1 的低负载、多 seed、消融数据仅作趋势参考。
+可核验数据已全部入库：`experiments/results/multiseed/`（3 份 Trace、6 份逐请求 JSONL、6 份含完整环境元数据的 summary、`summary_multiseed.{md,json}`），以及单 seed 的 `experiments/results/v2/`。数字可逐条复算。
+
+| 单 seed（seed=1, v2） | FCFS | GMAX |
+| --- | --- | --- |
+| SLO 达成率 | 0.400 | 0.700 |
+| Goodput | 1600 | 2880 |
+| 服务端排队 P50 | 1545 ms | 486 ms |
+
+> v1 benchmark（线程池派发、`deadline_slack` 起点、误用"响应头到首 Token"当排队）的 +20.7%/+12.5pp 已作废，不再作为结论；v1 的低负载、多 seed、消融数据仅作趋势参考，`docs/experiment_report.md` 已加醒目废弃标注。
 
 ## 目录结构
 
@@ -81,8 +89,8 @@ python scripts/run_benchmark.py
 
 ```bash
 wsl -d Ubuntu-22.04 -- bash -lc \
-  "/home/jhb/vllm-opt/.venv/bin/python /home/jhb/vllm-opt/scripts/test_vllm_bridge_wsl.py"
-# 预期：VLLM_BRIDGE_INTEGRATION_OK
+  "/home/jhb/vllm-opt/.venv/bin/python /home/jhb/vllm-opt/scripts/check_vllm_bridge_wsl.py"
+# 预期：VLLM_BRIDGE_INTEGRATION_OK / INTERLEAVED_POSITION_OK / TRACKER_HOOK_LIMITATION_DOCUMENTED
 ```
 
 ### 3. 运行 FCFS / GMAX 对照实验（默认入口，benchmark v2）
@@ -92,7 +100,22 @@ wsl -d Ubuntu-22.04 -- bash -lc \
   "bash /home/jhb/vllm-opt/scripts/rerun_with_v2_wsl.sh"
 ```
 
-该脚本以 **同一份预生成 Trace** 依次启动 FCFS / GMAX，用 trace-driven 异步客户端在目标到达时刻精确派发请求，输出 `bench-results/jitserve/v2/{trace,fcfs_v2,gmax_v2}.jsonl`。这是撰写报告与简历时应引用的数据来源。
+该脚本以 **同一份预生成 Trace** 依次启动 FCFS / GMAX，用 trace-driven 异步客户端在目标到达时刻精确派发请求，输出 `bench-results/jitserve/v2/{trace,fcfs_v2,gmax_v2}.jsonl`。
+
+### 4. 多 seed 配对实验（收敛验收，推荐用于结论）
+
+```bash
+EXPECT_VLLM_SHA=<vllm fork commit> \
+  wsl -d Ubuntu-22.04 -- bash -lc "bash /home/jhb/vllm-opt/scripts/run_multiseed_pair_wsl.sh"
+```
+
+对 seed 1/2/3 各生成一份独立 Trace，每个 seed 跑 FCFS 与 GMAX 配对，输出到 `bench-results/jitserve/multiseed/`。脚本会：
+
+- 启动服务前用 `collect_env_meta.py` 校验 vLLM 源码 commit 与 `EXPECT_VLLM_SHA` 一致，不符则退出；
+- 在每份 `summary.json` 中写入两仓库 Git SHA、模型、dtype、GPU 型号与显存、Python/PyTorch/CUDA 版本、服务端启动参数、Trace 参数与时间戳；
+- 汇总用 `summarize_multiseed.py` 产出均值与波动范围。
+
+已提交的可核验数据：`experiments/results/multiseed/`（Trace、逐请求 JSONL、带环境元数据的 summary、汇总表），数字可逐条复算。
 
 依赖：`pip install aiohttp`（或 `pip install -e .[bench]`）。
 
@@ -125,7 +148,7 @@ JITSERVE_ENABLED=1 JITSERVE_CUTOFF=0.8 \
 2. **动态优先级**：`Priority = Goodput / bw`，deadline 请求的 `bw = t_gen / t_remaining`；latency 请求从 TTFT/TBT 目标推导带宽压力。
 3. **分组滑窗**：候选按 prompt 长度排序后滑窗，选择优先级总和最大的窗口，保证同批请求长度接近。
 4. **候选过滤**：`Priority >= cutoff × BP`，`JITSERVE_CUTOFF` 可调，关闭后即消融实验。
-5. **时钟一致性**：HTTP 请求传相对 `deadline_slack`，EngineCore 注入时转成 `time.monotonic()` deadline，与 scheduler 时钟一致。
+5. **时钟一致性**：客户端在 `vllm_xargs.jitserve_slo` 中传**绝对 `deadline_wall`**（基于 Trace 预定的到达时刻）；EngineCore 注入时转换为 scheduler 的单调时钟 `time.monotonic() + (deadline_wall - time.time())`，使客户端 SLO 判定与服务端 deadline 共享同一起点。旧字段 `deadline_slack` 仅为向后兼容保留。
 
 ## 改动点清单（相对原版 vLLM）
 
@@ -134,7 +157,7 @@ JITSERVE_ENABLED=1 JITSERVE_CUTOFF=0.8 \
 | 文件 | 改动 | 性质 |
 | --- | --- | --- |
 | `vllm/v1/core/sched/scheduler.py` | +27 行：`__init__` 按 `JITSERVE_ENABLED` 初始化 adapter；`schedule()` 在 WAITING 消费前调用 GMAX 重排 | 最小侵入，只改请求顺序 |
-| `vllm/v1/engine/core.py` | +17 行：`preprocess_add_request()` 把 `vllm_xargs.jitserve_slo` 注入 `Request`，`deadline_slack` 转单调时钟 deadline | SLO 元数据入口 |
+| `vllm/v1/engine/core.py` | +17 行：`preprocess_add_request()` 把 `vllm_xargs.jitserve_slo` 注入 `Request`，绝对 `deadline_wall` 转单调时钟 deadline | SLO 元数据入口 |
 | `vllm/v1/core/sched/jitserve/` | 新增 9 个模块（约 880 行）：config/models/analyzer/tracker/policy/metrics/adapter/bridge | 算法主体 |
 | 原生 KV Cache / Token Budget / Prefix Cache / Chunked Prefill / Preemption | **未改动** | 保留原版语义 |
 

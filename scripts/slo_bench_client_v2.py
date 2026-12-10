@@ -28,6 +28,8 @@ from pathlib import Path
 
 import aiohttp
 
+from bench_validation import validate_records
+
 
 def load_trace(path: Path) -> list[dict]:
     with path.open("r", encoding="utf-8") as handle:
@@ -94,6 +96,11 @@ async def send_one(
             f"{base_url}/v1/completions", json=payload, timeout=aiohttp.ClientTimeout(total=300)
         ) as response:
             client_receive_time = time.perf_counter()
+            # aiohttp does not raise on 4xx/5xx; fail loudly so a broken server
+            # is never silently recorded as a "successful" request.
+            if response.status != 200:
+                body_text = await response.text()
+                raise RuntimeError(f"HTTP {response.status}: {body_text[:500]}")
             async for raw_line in response.content:
                 line = raw_line.decode("utf-8", errors="replace").strip()
                 if not line.startswith("data:"):
@@ -147,7 +154,9 @@ async def send_one(
         "deadline_wall": deadline_wall,
         "client_wake_jitter_ms": (wake_time - target_perf) * 1000.0,
         "client_scheduling_delay_ms": (dispatch_time - target_perf) * 1000.0,
-        "transport_ms": (client_receive_time - dispatch_time) * 1000.0,
+        # dispatch_time -> arrival of HTTP response headers.  Not pure network
+        # transfer: it includes server-side admission up to header flush.
+        "dispatch_to_headers_ms": (client_receive_time - dispatch_time) * 1000.0,
         "response_header_to_first_token_ms": response_header_to_first_token_ms,
         # Real vLLM per-request metrics (present when the server is started
         # with --enable-per-request-metrics).
@@ -235,6 +244,9 @@ def summarize(records: list[dict], output: Path) -> dict:
             [r["server_generation_time_ms"] for r in succeeded
              if r.get("server_generation_time_ms") is not None], 0.95
         ),
+        "dispatch_to_headers_p95_ms": percentile(
+            [r["dispatch_to_headers_ms"] for r in succeeded], 0.95
+        ),
         "e2e_from_target_p95_ms": percentile(
             [r["e2e_from_target_ms"] for r in succeeded], 0.95
         ),
@@ -250,6 +262,16 @@ def main() -> None:
     parser.add_argument("--trace", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--concurrency", type=int, default=64)
+    parser.add_argument(
+        "--no-require-metrics",
+        action="store_true",
+        help="allow runs without --enable-per-request-metrics (metrics may be null)",
+    )
+    parser.add_argument(
+        "--allow-incomplete",
+        action="store_true",
+        help="aggregate even if the completeness check fails",
+    )
     args = parser.parse_args()
 
     trace = load_trace(args.trace)
@@ -259,6 +281,10 @@ def main() -> None:
     records = asyncio.run(run(args, trace))
     records.sort(key=lambda item: item["request_id"])
 
+    validation = validate_records(
+        records, expect_metrics=not args.no_require_metrics
+    )
+
     args.output.parent.mkdir(parents=True, exist_ok=True)
     with args.output.open("w", encoding="utf-8") as handle:
         for record in records:
@@ -266,7 +292,16 @@ def main() -> None:
             serializable["token_times"] = [round(t, 6) for t in record["token_times"]]
             handle.write(json.dumps(serializable, ensure_ascii=False) + "\n")
 
-    print(json.dumps(summarize(records, args.output), ensure_ascii=False, indent=2))
+    summary = summarize(records, args.output)
+    summary["validation"] = validation
+    print(json.dumps(summary, ensure_ascii=False, indent=2))
+
+    if not validation["ok"]:
+        message = "completeness check failed: " + "; ".join(validation["problems"])
+        if args.allow_incomplete:
+            print(f"WARNING: {message}")
+        else:
+            raise SystemExit(message)
 
 
 if __name__ == "__main__":

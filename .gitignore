@@ -15,3 +15,7 @@ experiments/results/*.jsonl
 !experiments/results/v2/
 !experiments/results/v2/*.jsonl
 !experiments/results/v2/*.json
+!experiments/results/multiseed/
+!experiments/results/multiseed/*.jsonl
+!experiments/results/multiseed/*.json
+!experiments/results/multiseed/*.md

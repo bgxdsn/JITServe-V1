@@ -31,6 +31,28 @@
 
 > 口径说明：`e2e_from_target_ms` 以 Trace 预定到达为起点，包含客户端唤醒抖动（P95 约 2ms）、传输、服务端排队、推理；`server_queue_time_ms` 为 vLLM 调度器真实排队时长。
 
+### 0.2 多 seed 配对实验（收敛验收）
+
+为避免单次实验的偶然性，用 `scripts/run_multiseed_pair_wsl.sh` 对 seed 1/2/3 各生成独立 Trace（λ=2.0、40 请求、slack=4.0），每个 seed 内 FCFS/GMAX **共享同一 Trace** 配对运行。每次运行的完整性校验均为 40/40 请求成功、`server_queue_time` / `server_time_to_first_token` / `server_generation_time` 覆盖率 100%。
+
+**均值 [min, max]**：
+
+| 指标 | FCFS | GMAX | 变化 | seed 一致性 |
+| --- | --- | --- | --- | --- |
+| SLO 达成率 | 0.342 [0.275, 0.425] | **0.533 [0.350, 0.650]** | **+19.2 pp** | 3/3 GMAX 更优 |
+| Goodput (tokens) | 1472 [1152, 1728] | **2197 [1600, 2624]** | **+49.3%** | 3/3 GMAX 更优 |
+| 服务端排队 P50 | 1691 ms | **907 ms** | **-46.4%** | 3/3 GMAX 更优 |
+| 服务端排队 P95 | 6193 ms | 10807 ms | **+74.5%** | 3/3 GMAX 更差 |
+| E2E P95 | 9531 ms | 15233 ms | **+59.8%** | 3/3 GMAX 更差 |
+
+**结论**：收益与代价在 3 个 seed 上方向完全一致——GMAX 稳定提升 SLO 达成率、Goodput 和中位数排队时间，同时稳定恶化尾延迟。这说明：
+
+1. GMAX 的 Goodput 收益不是单次实验的偶然，而是可复现的策略效果；
+2. 尾延迟代价同样是策略的固有属性，来自"优先服务紧急/短请求导致长请求排队"；
+3. 中位数改善而尾延迟恶化，本质是分布形状变化，符合 Goodput 最大化目标（论文同样以 goodput 而非 p95 为优化目标）。
+
+环境元数据（两仓库 SHA、GPU、模型、dtype、Python/PyTorch/CUDA 版本、启动参数、Trace 参数、时间戳）记录在每份 `*_summary.json` 的 `environment` / `run` / `server_args` 字段中。
+
 ## 1. 实验目标
 
 验证在 vLLM V1 中接入 GMAX 风格 SLO 感知调度后，能否在相同负载下提升满足 SLO 的有效吞吐（Goodput），并量化 TTFT/TBT/尾延迟的代价。
@@ -69,9 +91,17 @@
 
 ## 5. 结果
 
+> ## ⚠️【历史实验 v1，已废弃，仅作问题演进对照】
+>
+> **本章 5.1–5.5 全部为 benchmark v1 采集，不可作为性能结论引用。**
+>
+> v1 客户端存在三类缺陷：ThreadPoolExecutor 派发排队、客户端与服务端 Deadline 起点不一致、以及把"响应头到首 Token"误当服务端排队时间。因此本章的 SLO 达成率、Goodput、E2E 等数字仅用于展示"问题如何被发现并修复"的演进过程。
+>
+> **最终结论请看第 0 节（benchmark v2，严格计时 + 真实 per-request metrics + 多 seed 配对）**，其原始数据在 `experiments/results/v2/` 与 `experiments/results/multiseed/`。
+
 ### 5.1 主实验（seed=1，独立启动）
 
-> 本表为**修复 Batch Priority 定义后重跑**的最终数据（BP 从"最高优先级"改为论文定义的"第 B 高优先级"）。
+> 【历史 v1 数据，已废弃】此表使用 v1 客户端（线程池派发），计时存在缺陷，仅作演进对照。
 
 | 指标 | FCFS | GMAX | 变化 |
 | --- | --- | --- | --- |
@@ -87,6 +117,8 @@
 
 ### 5.1b 低负载实验（λ=1.0, N=40, seed=1，BP 修复后）
 
+> 【历史 v1 数据，已废弃】仅作趋势参考，不可作为结论。
+
 | 指标 | FCFS | GMAX | 变化 |
 | --- | --- | --- | --- |
 | SLO 达成率 | 0.575 | 0.775 | +20.0 pp |
@@ -100,6 +132,8 @@
 **关键对比**：低负载下 GMAX 在 Goodput、SLO 达成率、TTFT、E2E 上**全面优于** FCFS，不存在中负载下 E2E P95 变差的 trade-off。原因是在资源有余量时，GMAX 能按其优先级把 bandwidth 分配给最需要赶 Deadline 的请求，且不牺牲其他请求；中负载（λ=2.0）时资源竞争加剧，短请求优先带来长尾变长。这补上了用户报告 Level 2 要求的"不同请求到达率实验"。
 
 ### 5.2 重复实验（seed=2/3/4，同一服务实例连续三组）
+
+> 【历史 v1 数据，已废弃】仅作趋势参考，不可作为结论。
 
 | 指标 | FCFS (n=3) | GMAX (n=3) |
 | --- | --- | --- |
@@ -131,6 +165,8 @@ after=['req_a', 'req_b', 'req_c', 'req_d']
 证明 GMAX 进入了 vLLM V1 的真实调度循环，并改变了 WAITING 队列消费顺序。
 
 ### 5.5 消融实验（seed=1，同负载）
+
+> 【历史 v1 数据，已废弃】仅作组件相对作用的定性参考。
 
 | 策略 | SLO 达成率 | Goodput (tokens) | Goodput (tok/s) | E2E P95 (ms) |
 | --- | --- | --- | --- | --- |
