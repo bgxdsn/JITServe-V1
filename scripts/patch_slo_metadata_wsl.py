@@ -34,7 +34,13 @@ REPLACEMENTS = [
         "                    slo = json.loads(slo_json)\n"
         "                    if isinstance(slo, dict):\n"
         '                        slack = slo.pop("deadline_slack", None)\n'
-        "                        if slack is not None:\n"
+        '                        deadline_wall = slo.pop("deadline_wall", None)\n'
+        "                        if deadline_wall is not None:\n"
+        "                            # Client wall-clock deadline -> monotonic clock.\n"
+        "                            slo[\"deadline\"] = time.monotonic() + (\n"
+        "                                float(deadline_wall) - time.time()\n"
+        "                            )\n"
+        "                        elif slack is not None:\n"
         "                            slo[\"deadline\"] = time.monotonic() + float(slack)\n"
         "                        req.jitserve_slo = slo\n"
         "                except (TypeError, ValueError):\n"

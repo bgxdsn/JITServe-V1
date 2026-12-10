@@ -1,5 +1,27 @@
 # JITServe-V1 实验报告
 
+## 0. Benchmark v2 重测（严格计时，最终结论）
+
+此前 benchmark 存在客户端线程池排队与 Deadline 起点不一致的问题（详见 `docs/audit_report.md` 问题 7）。本节为修复后的**最终实验**，采用：
+
+- `scripts/generate_slo_trace.py` 预生成同一份 Trace（λ=2.0, N=40, seed=1, slack=4.0），FCFS/GMAX 字节级共享；
+- `scripts/slo_bench_client_v2.py` 用 asyncio 在目标到达时刻直接发出 HTTP，无线程池排队；
+- 客户端传绝对 wall-clock deadline，服务端转换为 monotonic 基准，计时起点统一；
+- 分阶段记录客户端调度延迟、传输、服务端排队（TTFT）、推理指标。
+
+结果（`bench-results/jitserve/v2/`）：
+
+| 指标 | FCFS | GMAX | 变化 |
+| --- | --- | --- | --- |
+| SLO 达成率 | 0.500 | 0.575 | +7.5 pp |
+| Goodput (tokens) | 2112 | 2240 | +6.1% |
+| 客户端调度延迟 P95 | 0.060 ms | 0.039 ms | 无排队，计时有效 |
+| 服务端排队 P50 | 870 ms | 1186 ms | +36% |
+| 服务端排队 P95 | 5145 ms | 13402 ms | **+160%** |
+| E2E P95（从目标到达） | 8170 ms | 20009 ms | **+145%** |
+
+**结论**：在严格计时下，GMAX 仍提升了 SLO 达成率与 Goodput，但服务端排队尾延迟和 E2E 尾延迟**显著变差**。这与"优先服务紧急/短请求、牺牲长请求尾延迟"的 Goodput 导向调度一致。此前 README 的 +20.7% Goodput 和 +12.5pp SLO 是 v1 benchmark 的初步结果，以本节 v2 数据为准。
+
 ## 1. 实验目标
 
 验证在 vLLM V1 中接入 GMAX 风格 SLO 感知调度后，能否在相同负载下提升满足 SLO 的有效吞吐（Goodput），并量化 TTFT/TBT/尾延迟的代价。

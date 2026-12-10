@@ -23,19 +23,19 @@
 
 ## 实验结果摘要
 
-主实验（λ=2.0, N=40, seed=1）：
+**最终数据采用修复计时缺陷后的 benchmark v2**（预生成同一 Trace、异步精确派发、统一 Deadline 起点；详见 `docs/audit_report.md` 问题 7）。主实验（λ=2.0, N=40, seed=1, slack=4.0）：
 
 | 指标 | FCFS | GMAX | 变化 |
 | --- | --- | --- | --- |
-| SLO 达成率 | 0.450 | 0.575 | +12.5 pp |
-| Goodput (tokens) | 1856 | 2240 | +20.7% |
-| Throughput (tok/s) | 154.1 | 134.7 | -12.6% |
+| SLO 达成率 | 0.500 | 0.575 | +7.5 pp |
+| Goodput (tokens) | 2112 | 2240 | +6.1% |
+| 客户端调度延迟 P95 | 0.060 ms | 0.039 ms | 无线程池排队 |
+| 服务端排队 P95 | 5145 ms | 13402 ms | **+160%（变差）** |
+| E2E P95（从目标到达） | 8170 ms | 20009 ms | **+145%（变差）** |
 
-> 以上为修复 Batch Priority 定义（BP 改为第 B 高优先级）后重跑的数据。审计发现的问题与修改见 `docs/audit_report.md`。
+**结论**：严格计时下 GMAX 仍小幅提升 SLO 达成率与 Goodput，但显著恶化服务端排队与 E2E 尾延迟——符合"优先满足紧急请求、牺牲长请求"的 Goodput 导向调度权衡。此前 v1 benchmark 的 +20.7% Goodput / +12.5pp SLO 属初步结果，**不再作为性能结论**；完整分析与请求级数据在 `docs/experiment_report.md` 第 0 节与 `bench-results/jitserve/v2/`。
 
-重复组（seed 2–4）中 GMAX 的 SLO 达成率与 Goodput 全部高于 FCFS；均值 SLO 0.500 vs 0.192、Goodput 2112 vs 789 tokens（该组实验在 BP 修复前采集，仅作趋势参考）。消融显示优先级排序是主要收益来源。详见 `docs/experiment_report.md` 与 `docs/audit_report.md`。
-
-图表见 `experiments/results/charts/`（goodput、slo_attainment、ttft_p50、ablation_goodput），完整数据见 `docs/experiment_report.md`。
+低负载（λ=1.0）、多 seed 重复与消融实验为 v1 benchmark 采集，仅作趋势参考，不作为严格性能结论。
 
 ## 目录结构
 

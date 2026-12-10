@@ -1014,7 +1014,7 @@ index e27b0ab..07465f5 100644
              step_skipped_kv_holding: deque[Request] = deque()
              step_skipped_async_kv: deque[Request] = deque()
 diff --git a/vllm/v1/engine/core.py b/vllm/v1/engine/core.py
-index 01348c2..586afcc 100644
+index 01348c2..ceeb4fb 100644
 --- a/vllm/v1/engine/core.py
 +++ b/vllm/v1/engine/core.py
 @@ -1,6 +1,7 @@
@@ -1025,7 +1025,7 @@ index 01348c2..586afcc 100644
  import os
  import queue
  import signal
-@@ -1330,6 +1331,22 @@ class EngineCore:
+@@ -1330,6 +1331,30 @@ class EngineCore:
          req = Request.from_engine_core_request(
              request, self.request_block_hasher, frontend_hashes
          )
@@ -1040,7 +1040,15 @@ index 01348c2..586afcc 100644
 +                    slo = json.loads(slo_json)
 +                    if isinstance(slo, dict):
 +                        slack = slo.pop("deadline_slack", None)
-+                        if slack is not None:
++                        deadline_wall = slo.pop("deadline_wall", None)
++                        if deadline_wall is not None:
++                            # Convert the client's wall-clock absolute deadline
++                            # into the scheduler's monotonic clock.
++                            slo["deadline"] = time.monotonic() + (
++                                float(deadline_wall) - time.time()
++                            )
++                        elif slack is not None:
++                            # Legacy: slack measured from server receipt.
 +                            slo["deadline"] = time.monotonic() + float(slack)
 +                        req.jitserve_slo = slo
 +                except (TypeError, ValueError):

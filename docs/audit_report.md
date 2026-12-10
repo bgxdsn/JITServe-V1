@@ -55,6 +55,32 @@
 
 ---
 
+## 二·补 Benchmark v2 计时修复（后续审计追加）
+
+在最初的审计之后，进一步发现 benchmark 客户端存在**比普通代码 bug 更严重的实验设计问题**，说明如下，并已修复。
+
+### 问题 7【严重·已修复】Poisson 派发时机与 Deadline 起点不一致
+
+- **原缺陷**：主线程按 Poisson 目标时刻 `sleep` 后 `submit()` 到 `ThreadPoolExecutor`，但 `arrival` 在 worker 内的 `send_request()` 才记录。线程耗尽时任务在执行器内部排队，导致：
+  1. 真实 HTTP 派发时刻偏离目标 Poisson 时刻；
+  2. 客户端排队时间未被计入 SLO；
+  3. FCFS/GMAX 因完成速度不同、worker 空闲时刻不同，实际派发序列产生偏差，破坏对照公平性；
+  4. 服务端 Deadline 起点是 EngineCore 收到请求时，客户端起点是 worker 内 arrival，二者不统一。
+- **影响**：此前 README 中的 Goodput/SLO 数字只能视为初步结果，不能当作严格验证的优化收益。
+- **修复（benchmark v2）**：
+  - 新增 `scripts/generate_slo_trace.py` 预生成完整确定性 Trace，FCFS/GMAX 读取同一份文件；
+  - `scripts/slo_bench_client_v2.py` 用 `asyncio` + `aiohttp` 在目标时刻由事件循环直接 `create_task` 发出 HTTP，不再有线程池排队；
+  - 分别记录 `target_arrival_time` / `dispatch_time` / `client_receive_time`；
+  - Trace 携带 `deadline_budget`，客户端传**绝对 wall-clock deadline**，服务端 `core.py` 将其转换为 scheduler 的 monotonic 基准，统一计时起点；
+  - 请求级 JSONL 记录客户端调度延迟、传输延迟、服务端排队（TTFT）、推理阶段指标。
+- **重测**：`scripts/rerun_with_v2_wsl.sh` 用同一 Trace 重跑 FCFS/GMAX，结果见 `docs/experiment_report.md` 的 v2 章节。旧数字已标注为"初步实验"，README 的性能结论以 v2 为准。
+
+### 问题 8【已修复】队列重排对部分计算请求的相对位置
+
+- 补充 WSL 真实对象测试 `check_interleaved_precomputed_requests()`：交错排列 WAITING 与 `num_computed_tokens>0` 请求，验证后者的位置与相对顺序不被重排改变；`check_tracker_hook_coverage()` 明确断言真实链路只接入 arrival，其余钩子未接入。
+
+---
+
 ## 三、论文创新点逐项核对
 
 | 论文创新点 | 是否落地 | 依据 / 缺失说明 |
@@ -144,8 +170,8 @@
 
 ### 可量化成果
 
-- 在 RTX 5060 8GB + Qwen3-0.6B 上，相同负载下 GMAX 相比原生 FCFS：SLO 达成率 0.450 → 0.575（+12.5 个百分点），Goodput 1856 → 2240 tokens（+20.7%）；多组重复实验中 GMAX 的 SLO 达成率与 Goodput 全部高于 FCFS。
-- 消融实验定位到主要收益来自优先级排序；单轮 GMAX 调度计算开销约 0.1 ms 量级（实测，未做跨请求聚合）。
+- 在 RTX 5060 8GB + Qwen3-0.6B 上，使用严格计时的 trace-driven benchmark（v2，两策略共享同一 Poisson Trace、统一 Deadline 起点），GMAX 相比原生 FCFS：SLO 达成率 0.500 → 0.575（+7.5 个百分点），Goodput 2112 → 2240 tokens（+6.1%）；同时服务端排队 P95 与 E2E P95 变差（5145→13402 ms、8170→20009 ms），如实呈现 Goodput 导向调度的尾延迟代价。
+- 客户端调度延迟 P95 低于 0.1 ms，证明请求在目标时刻精确发出、无线程池排队；单轮 GMAX 调度计算开销约 0.1 ms 量级。
 - 交付 1028 行可 `git apply` 的源码补丁、20 项单元测试、4 张实验图表与完整实验报告。
 
 ### 面试亮点（准备好被问的点）

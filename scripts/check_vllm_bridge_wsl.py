@@ -71,5 +71,75 @@ def main():
     print("VLLM_BRIDGE_INTEGRATION_OK")
 
 
+def check_interleaved_precomputed_requests():
+    """Reordering must not move requests that already hold computed tokens.
+
+    The bridge only collects a leading run of plain WAITING requests.  Requests
+    with num_computed_tokens > 0 must keep both their absolute and relative
+    positions, even when interleaved with reorderable WAITING requests.
+    """
+
+    scheduler = DummyScheduler()
+    ids = ["w0", "p0", "w1", "p1", "w2", "p2", "w3"]
+    requests = []
+    for index, rid in enumerate(ids):
+        request = make_request(rid, 128 + index * 64, 64, 8.0 - index)
+        if rid.startswith("p"):
+            request.num_computed_tokens = 5
+        requests.append(request)
+    for request in requests:
+        scheduler.waiting.add_request(request)
+
+    adapter = JITServeSchedulerAdapter(
+        GMaxConfig(
+            batch_size=2,
+            window_size=2,
+            candidate_window=4,
+            cutoff=0.0,
+            decode_time_per_token=0.01,
+            prefill_tokens_per_second=1000.0,
+            prefill_fixed_overhead=0.0,
+        )
+    )
+
+    before = [request.request_id for request in scheduler.waiting]
+    stats = reorder_waiting_by_gmax(scheduler, adapter, now=0.0)
+    after = [request.request_id for request in scheduler.waiting]
+
+    # Precomputed requests must keep their exact indices and relative order.
+    precomputed_before = [rid for rid in before if rid.startswith("p")]
+    precomputed_after = [rid for rid in after if rid.startswith("p")]
+    assert precomputed_before == precomputed_after == ["p0", "p1", "p2"]
+    for rid in precomputed_before:
+        assert before.index(rid) == after.index(rid), (
+            f"{rid} moved from {before.index(rid)} to {after.index(rid)}"
+        )
+    assert sorted(after) == sorted(before)
+    assert stats["enabled"] is True
+    print("before (interleaved):", before)
+    print("after  (interleaved):", after)
+    print("INTERLEAVED_POSITION_OK")
+
+
+def check_tracker_hook_coverage():
+    """Document which SLO Tracker hooks are wired in the real engine path."""
+
+    # The real bridge registers arrival only; first-token / token-generated /
+    # finish callbacks are not connected to the vLLM engine yet.  This check
+    # intentionally asserts the current, honest state so the limitation is
+    # visible rather than silently assumed.
+    import inspect
+    from vllm.v1.core.sched.jitserve import vllm_bridge
+
+    src = inspect.getsource(vllm_bridge.reorder_waiting_by_gmax)
+    assert "on_arrival" in src
+    assert "on_first_token" not in src
+    assert "on_token_generated" not in src
+    assert "on_finished" not in src
+    print("TRACKER_HOOK_LIMITATION_DOCUMENTED: arrival only")
+
+
 if __name__ == "__main__":
     main()
+    check_interleaved_precomputed_requests()
+    check_tracker_hook_coverage()
