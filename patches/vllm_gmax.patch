@@ -768,10 +768,10 @@ index 0000000..f59229b
 +            ) from exc
 diff --git a/vllm/v1/core/sched/jitserve/vllm_bridge.py b/vllm/v1/core/sched/jitserve/vllm_bridge.py
 new file mode 100755
-index 0000000..d2c6051
+index 0000000..72d9f4c
 --- /dev/null
 +++ b/vllm/v1/core/sched/jitserve/vllm_bridge.py
-@@ -0,0 +1,182 @@
+@@ -0,0 +1,211 @@
 +"""Bridge between standalone JITServe modules and vLLM V1 scheduler objects.
 +
 +This module uses duck typing so it can be imported on Windows (without vLLM)
@@ -780,6 +780,7 @@ index 0000000..d2c6051
 +
 +from __future__ import annotations
 +
++import itertools
 +import logging
 +import time
 +from typing import Any
@@ -856,6 +857,24 @@ index 0000000..d2c6051
 +    )
 +
 +
++def _is_reorderable(request: Any) -> bool:
++    """True only for plain WAITING requests that hold no computed tokens.
++
++    This is the same predicate vLLM's native cache-aware reorder uses: a
++    request that is blocked or already partially computed owns its slot and
++    must never be moved.
++    """
++
++    status = getattr(request, "status", None)
++    if status is not None:
++        status_name = getattr(status, "name", "")
++        if status_name and status_name != "WAITING":
++            return False
++    if getattr(request, "num_computed_tokens", 0):
++        return False
++    return True
++
++
 +def reorder_waiting_by_gmax(
 +    scheduler: Any,
 +    adapter: JITServeSchedulerAdapter,
@@ -883,26 +902,31 @@ index 0000000..d2c6051
 +
 +    queue = scheduler.waiting
 +    window = config.candidate_window or max(config.batch_size * 4, 8)
-+    head = []
-+    for request in queue:
-+        if len(head) >= window:
-+            break
-+        if getattr(request, "status", None) is not None:
-+            status_name = getattr(request.status, "name", "")
-+            if status_name and status_name != "WAITING":
-+                continue
-+        if getattr(request, "num_computed_tokens", 0):
-+            continue
-+        head.append(request)
 +
-+    # Register WAITING requests with the SLO tracker so analyzer state is live.
++    # Mirror vLLM's native reorder semantics: take a contiguous prefix window
++    # of the queue, but only permute the slots that hold plain WAITING requests
++    # without computed tokens.  Requests that are already partially computed or
++    # in another status keep their exact slot, so nothing is moved past them.
++    head = list(itertools.islice(queue, window))
++    if len(head) < 2:
++        return {"enabled": True, "candidates": len(head), "reordered": False,
++                "selection_overhead_ms": (time.perf_counter() - start) * 1000.0}
++
++    slots = [
++        index
++        for index, request in enumerate(head)
++        if _is_reorderable(request)
++    ]
++
++    # Register reorderable requests with the SLO tracker so analyzer state is live.
 +    # This is the minimal hook: full TTFT/TBT events still need engine-side
 +    # callbacks (see docs/audit_report.md for the honest scope).
-+    for request in head:
++    reorderable = [head[index] for index in slots]
++    for request in reorderable:
 +        if request.request_id not in adapter.tracker.states():
 +            adapter.on_arrival(request_to_info(request, now), timestamp=request.arrival_time)
 +
-+    views = [request_to_info(request, now) for request in head]
++    views = [request_to_info(request, now) for request in reorderable]
 +    scored = adapter.policy.score(views, now=now, states=adapter.tracker.states())
 +    candidates = adapter.policy.filter_candidates(scored)
 +    batch = adapter.policy.select_scored_batch(candidates)
@@ -914,19 +938,23 @@ index 0000000..d2c6051
 +        "selected_request_ids": batch_ids,
 +        "selection_overhead_ms": overhead_ms,
 +    }
-+    if len(head) < 2 or not batch_ids:
++    if len(slots) < 2 or not batch_ids:
 +        return {"enabled": True, "candidates": len(head), "reordered": False,
 +                "selection_overhead_ms": overhead_ms}
 +
-+    by_id = {request.request_id: request for request in head}
++    by_id = {request.request_id: request for request in reorderable}
 +    selected_set = set(batch_ids)
 +    ordered = [by_id[rid] for rid in batch_ids if rid in by_id]
 +    ordered.extend(
-+        request for request in head if request.request_id not in selected_set
++        request for request in reorderable if request.request_id not in selected_set
 +    )
 +
 +    original_ids = [request.request_id for request in head]
-+    ordered_ids = [request.request_id for request in ordered]
++    # Fill the reorderable slots with GMAX's order; every other slot is untouched.
++    reordered = list(head)
++    for slot, request in zip(slots, ordered):
++        reordered[slot] = request
++    ordered_ids = [request.request_id for request in reordered]
 +    if ordered_ids == original_ids:
 +        return {
 +            "enabled": True,
@@ -937,12 +965,13 @@ index 0000000..d2c6051
 +        }
 +
 +    queue.remove_requests(head)
-+    for request in reversed(ordered):
++    for request in reversed(reordered):
 +        queue.prepend_request(request)
 +
 +    logger.info(
-+        "JITServe GMAX reorder: candidates=%s selected=%s before=%s after=%s",
++        "JITServe GMAX reorder: candidates=%s slots=%s selected=%s before=%s after=%s",
 +        len(head),
++        slots,
 +        batch_ids,
 +        original_ids,
 +        ordered_ids,

@@ -23,19 +23,21 @@
 
 ## 实验结果摘要
 
-**最终数据采用修复计时缺陷后的 benchmark v2**（预生成同一 Trace、异步精确派发、统一 Deadline 起点；详见 `docs/audit_report.md` 问题 7）。主实验（λ=2.0, N=40, seed=1, slack=4.0）：
+**最终数据采用 benchmark v2**：同一份预生成 Trace、以 Trace 预定到达时刻为唯一 SLO 起点、异步精确派发、服务端排队取真实 per-request metrics（`--enable-per-request-metrics` 的 `queue_time_ms`）。主实验（λ=2.0, N=40, seed=1, slack=4.0）：
 
 | 指标 | FCFS | GMAX | 变化 |
 | --- | --- | --- | --- |
-| SLO 达成率 | 0.500 | 0.575 | +7.5 pp |
-| Goodput (tokens) | 2112 | 2240 | +6.1% |
-| 客户端调度延迟 P95 | 0.060 ms | 0.039 ms | 无线程池排队 |
-| 服务端排队 P95 | 5145 ms | 13402 ms | **+160%（变差）** |
-| E2E P95（从目标到达） | 8170 ms | 20009 ms | **+145%（变差）** |
+| SLO 达成率 | 0.400 | **0.700** | **+30.0 pp** |
+| Goodput (tokens) | 1600 | **2880** | **+80.0%** |
+| 客户端调度延迟 P95 | 2.04 ms | 2.13 ms | 两者一致，无排队 |
+| 服务端排队 P50（真实） | 1545 ms | **486 ms** | **-68.6%** |
+| 服务端排队 P95（真实） | 8979 ms | **8254 ms** | -8.1% |
+| 服务端生成耗时 P95 | 6251 ms | **5704 ms** | -8.7% |
+| E2E P95（从目标到达） | 12312 ms | 13204 ms | +7.2% |
 
-**结论**：严格计时下 GMAX 仍小幅提升 SLO 达成率与 Goodput，但显著恶化服务端排队与 E2E 尾延迟——符合"优先满足紧急请求、牺牲长请求"的 Goodput 导向调度权衡。此前 v1 benchmark 的 +20.7% Goodput / +12.5pp SLO 属初步结果，**不再作为性能结论**；完整分析与请求级数据在 `docs/experiment_report.md` 第 0 节与 `bench-results/jitserve/v2/`。
+**结论**：使用真实服务端指标后，GMAX 的收益清晰——SLO 达成率 +30pp、Goodput +80%，服务端排队 P50 下降 68.6%，生成耗时也下降。E2E P95 略差 7.2%，是少数长请求被推迟的代价。可核验数据已入库：`experiments/results/v2/{trace_r2_s1.jsonl, fcfs_v2.jsonl, gmax_v2.jsonl, *_summary.json}`，数字可逐条复算。
 
-低负载（λ=1.0）、多 seed 重复与消融实验为 v1 benchmark 采集，仅作趋势参考，不作为严格性能结论。
+> v1 benchmark（线程池派发、`deadline_slack` 起点、误用"响应头到首 Token"当排队）的 +20.7%/+12.5pp 已作废，不再作为结论；v1 的低负载、多 seed、消融数据仅作趋势参考。
 
 ## 目录结构
 
@@ -83,16 +85,20 @@ wsl -d Ubuntu-22.04 -- bash -lc \
 # 预期：VLLM_BRIDGE_INTEGRATION_OK
 ```
 
-### 3. 运行 FCFS / GMAX 对照实验
+### 3. 运行 FCFS / GMAX 对照实验（默认入口，benchmark v2）
 
 ```bash
 wsl -d Ubuntu-22.04 -- bash -lc \
-  "bash /home/jhb/vllm-opt/scripts/run_experiments_wsl.sh all"
+  "bash /home/jhb/vllm-opt/scripts/rerun_with_v2_wsl.sh"
 ```
 
-脚本会自动停旧服务、依次以 `JITSERVE_ENABLED=0/1` 启动、跑相同 Poisson 负载、输出 `bench-results/jitserve/*_metrics.json`。
+该脚本以 **同一份预生成 Trace** 依次启动 FCFS / GMAX，用 trace-driven 异步客户端在目标到达时刻精确派发请求，输出 `bench-results/jitserve/v2/{trace,fcfs_v2,gmax_v2}.jsonl`。这是撰写报告与简历时应引用的数据来源。
 
-重复实验、消融实验、统计与图表：
+依赖：`pip install aiohttp`（或 `pip install -e .[bench]`）。
+
+> **v1 历史脚本**：`run_experiments_wsl.sh` / `run_repeats_wsl.sh` / `run_ablation_wsl.sh` 调用旧的 `slo_bench_client.py`（线程池派发，存在计时缺陷），仅保留作历史对照，**不作为性能结论依据**。
+
+旧版对照与消融（v1，仅历史参考）：
 
 ```bash
 wsl -d Ubuntu-22.04 -- bash -lc "bash /home/jhb/vllm-opt/scripts/run_repeats_wsl.sh fcfs"

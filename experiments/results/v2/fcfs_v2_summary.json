@@ -1,0 +1,17 @@
+{
+  "output": "fcfs_v2.jsonl",
+  "requests": 40,
+  "succeeded": 40,
+  "slo_met": 16,
+  "slo_attainment": 0.4,
+  "goodput_tokens": 1600,
+  "total_output_tokens": 5440,
+  "client_scheduling_delay_p95_ms": 2.037355749689595,
+  "client_wake_jitter_p95_ms": 2.0099538010072133,
+  "response_header_to_first_token_p95_ms": 9058.005083249554,
+  "server_queue_time_p50_ms": 1544.8655499994857,
+  "server_queue_time_p95_ms": 8978.571457350245,
+  "server_ttft_p95_ms": 73.72901585104046,
+  "server_generation_time_p95_ms": 6251.037208199886,
+  "e2e_from_target_p95_ms": 12312.086867301237
+}

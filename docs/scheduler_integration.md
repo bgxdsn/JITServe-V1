@@ -1,25 +1,32 @@
 # 接入 vLLM V1 Scheduler 的说明
 
-## 当前状态：已完成
+## 当前状态：已完成（源码集成在独立 fork 分支）
 
-已在 WSL 的 `/home/jhb/vllm-opt/vllm-src`（vLLM v0.35.0，commit `4cc0dd4`）上完成真实接入：
+集成代码位于 **`bgxdsn/vllm` 仓库的 `feature/jitserve-v1-integration` 分支**，基线为 vLLM v0.35.0 的固定 commit `4cc0dd4cb95e7cbe783e2532778520cfda95b914`。
 
-- 新增包 `vllm/v1/core/sched/jitserve/`（9 个模块，从当前工作区复制）
-- `scheduler.py` 4 处最小侵入修改（备份为 `scheduler.py.jitserve.bak`）
-- `engine/core.py` 2 处修改：SLO metadata 从 `vllm_xargs` 注入到 Request（备份为 `core.py.jitserve.bak`）
-- 完整 patch 已导出到 `patches/vllm_gmax.patch`（1022 行，11 文件）
-- 编译检查、import 检查、真实 vLLM 对象桥接测试、HTTP 端到端实验均通过
+```bash
+git clone -b feature/jitserve-v1-integration https://github.com/bgxdsn/vllm.git
+```
 
-环境变量控制：`JITSERVE_ENABLED=1` 开启，`0` 或不设置为原生 FCFS；`JITSERVE_CUTOFF` 控制候选阈值。
+检出后即得到含全部改造的完整 vLLM，可直接与原版逐行对比。分支内容：
 
-## SLO metadata 传递链路
+- 新增包 `vllm/v1/core/sched/jitserve/`（9 个模块）
+- `vllm/v1/core/sched/scheduler.py`：在原生分配前重排 WAITING 窗口（槽位交换语义）
+- `vllm/v1/engine/core.py`：从 `vllm_xargs` 读取请求级 SLO，统一 Deadline 时钟起点
+- 分支根目录 `JITSERVE_README.md` 说明开关与 scope
 
-客户端通过 OpenAI 兼容字段传 SLO：
+`patches/vllm_gmax.patch` 为等价的独立补丁（由 `git diff 4cc0dd4 HEAD` 生成），供不检出完整仓库时审阅；已验证可应用于干净基线并通过编译。
+
+环境变量：`JITSERVE_ENABLED=1` 开启，`0` 或不设置为原生 FCFS；`JITSERVE_CUTOFF` 控制候选阈值；`JITSERVE_NO_FILTER=1` 关闭候选过滤；`JITSERVE_NO_WINDOW=1` 退化为 Priority-only。
+
+## SLO metadata 传递与 Deadline 时钟统一
+
+客户端通过 OpenAI 兼容字段传 SLO。**推荐使用绝对 wall-clock deadline**（`deadline_wall`），保证客户端与服务端计时起点完全一致：
 
 ```json
 {
   "vllm_xargs": {
-    "jitserve_slo": "{\"slo_type\": \"deadline\", \"deadline_slack\": 4.0}"
+    "jitserve_slo": "{\"slo_type\": \"deadline\", \"deadline_wall\": 1765300000.5, \"deadline_budget\": 4.0}"
   }
 }
 ```
@@ -27,9 +34,21 @@
 链路：
 
 1. `CompletionRequest.build_params()` 把 `vllm_xargs` 放入 `SamplingParams.extra_args`。
-2. `EngineCore.preprocess_add_request()` 构造 `Request` 后，读取 `extra_args["jitserve_slo"]` JSON 字符串。
-3. `deadline_slack` 被转换为 `time.monotonic() + slack`，与 scheduler 时钟一致。
-4. `request.jitserve_slo` 被 GMAX 桥接层的 `request_to_info()` 读取，参与每轮优先级计算。
+2. `EngineCore.preprocess_add_request()` 构造 `Request` 后读取 `extra_args["jitserve_slo"]`。
+3. 若存在 `deadline_wall`，转换为 scheduler 的单调时钟：`deadline = time.monotonic() + (deadline_wall - time.time())`。这样服务端 deadline 与客户端 Trace 预定的到达时刻共享同一起点。
+4. 兼容旧字段 `deadline_slack`（从服务端收到请求起算），仅在未提供 `deadline_wall` 时使用。
+5. `request.jitserve_slo` 由 GMAX 桥接层 `request_to_info()` 读取，参与每轮优先级计算。
+
+## 队列重排语义
+
+`reorder_waiting_by_gmax()` 采用与 vLLM 原生 `_reorder_waiting_by_cached_prefix` 一致的**槽位交换**语义：
+
+- 只取队列队首连续窗口内的请求；
+- 窗口内只有 `status == WAITING` 且 `num_computed_tokens == 0` 的请求参与排序；
+- 重排结果写回**同一批槽位**，已部分计算或非 WAITING 的请求位置绝对不变；
+- 不可重排的请求不会被越过，避免破坏其恢复顺序。
+
+该语义由 `scripts/check_vllm_bridge_wsl.py` 的 `check_interleaved_precomputed_requests()` 验证。
 
 下面的原始接入契约保留作为设计依据。
 

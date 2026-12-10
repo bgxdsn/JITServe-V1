@@ -11,6 +11,8 @@ dependencies = []
 
 [project.optional-dependencies]
 dev = ["pytest>=8.0"]
+# Benchmark v2 (trace-driven, precisely scheduled async client).
+bench = ["aiohttp>=3.9"]
 
 [tool.setuptools.packages.find]
 include = ["jitserve_v1*"]

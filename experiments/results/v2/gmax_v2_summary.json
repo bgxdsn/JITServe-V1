@@ -1,0 +1,17 @@
+{
+  "output": "gmax_v2.jsonl",
+  "requests": 40,
+  "succeeded": 40,
+  "slo_met": 28,
+  "slo_attainment": 0.7,
+  "goodput_tokens": 2880,
+  "total_output_tokens": 5440,
+  "client_scheduling_delay_p95_ms": 2.1284794501298157,
+  "client_wake_jitter_p95_ms": 2.1059866500763738,
+  "response_header_to_first_token_p95_ms": 8303.798923600873,
+  "server_queue_time_p50_ms": 485.60896800063347,
+  "server_queue_time_p95_ms": 8254.099244201363,
+  "server_ttft_p95_ms": 73.77436195065454,
+  "server_generation_time_p95_ms": 5704.399640149222,
+  "e2e_from_target_p95_ms": 13204.33480570172
+}

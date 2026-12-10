@@ -42,18 +42,26 @@ async def send_one(
     experiment_start_perf: float,
     experiment_start_wall: float,
 ) -> dict:
-    """Wait until target arrival, then send one streaming request."""
+    """Wait until target arrival, then send one streaming request.
 
+    ``target_perf`` is the single SLO origin.  It comes from the trace, not
+    from the moment the event loop happens to wake up, so the client and the
+    server deadline (``deadline_wall``) share exactly the same origin.
+    """
+
+    # Scheduled arrival from the trace: the only SLO timing origin.
     target_perf = experiment_start_perf + item["target_arrival_offset"]
 
     # Precise scheduler: sleep until the target time on the event loop.
     delay = target_perf - time.perf_counter()
     if delay > 0:
         await asyncio.sleep(delay)
-    target_arrival_time = time.perf_counter()
+    # Actual wake time, recorded for jitter analysis only -- never an origin.
+    wake_time = time.perf_counter()
 
     budget = item["deadline_budget"]
     # Wall-clock absolute deadline; the server converts it to monotonic.
+    # Same origin as target_perf (trace offset from experiment start).
     deadline_wall = experiment_start_wall + item["target_arrival_offset"] + budget
 
     payload = {
@@ -78,6 +86,7 @@ async def send_one(
     token_times: list[float] = []
     prompt_tokens = 0
     completion_tokens = 0
+    server_metrics: dict = {}
     error = None
 
     try:
@@ -100,6 +109,10 @@ async def send_one(
                     usage = chunk["usage"]
                     prompt_tokens = usage.get("prompt_tokens", prompt_tokens)
                     completion_tokens = usage.get("completion_tokens", completion_tokens)
+                # --enable-per-request-metrics attaches real server-side
+                # per-request timings to the final chunk.
+                if chunk.get("metrics"):
+                    server_metrics = chunk["metrics"]
                 choices = chunk.get("choices") or []
                 if choices and choices[0].get("text"):
                     token_times.append(time.perf_counter())
@@ -112,7 +125,10 @@ async def send_one(
     intervals = [b - a for a, b in zip(token_times, token_times[1:])]
     tbt_avg = statistics.fmean(intervals) if intervals else None
 
-    server_queue_ms = (
+    # This is NOT scheduler queue time: it spans HTTP response-header arrival to
+    # the first token, which mixes prefill and transport.  The real server-side
+    # queue time comes from per-request metrics below.
+    response_header_to_first_token_ms = (
         (token_times[0] - client_receive_time) * 1000.0 if token_times else None
     )
 
@@ -120,18 +136,26 @@ async def send_one(
         "request_id": item["request_id"],
         "workload_kind": item["workload_kind"],
         "target_arrival_offset": item["target_arrival_offset"],
-        "target_arrival_time": target_arrival_time,
+        # Trace-scheduled arrival: the single SLO origin.
+        "target_perf": target_perf,
+        "wake_time": wake_time,
         "dispatch_time": dispatch_time,
         "client_receive_time": client_receive_time,
         "first_token_time": token_times[0] if token_times else None,
         "finish_time": finish_time,
         "deadline_budget": budget,
         "deadline_wall": deadline_wall,
-        "client_scheduling_delay_ms": (dispatch_time - target_arrival_time) * 1000.0,
-        "client_queue_delay_ms": (dispatch_time - experiment_start_perf - item["target_arrival_offset"]) * 1000.0,
+        "client_wake_jitter_ms": (wake_time - target_perf) * 1000.0,
+        "client_scheduling_delay_ms": (dispatch_time - target_perf) * 1000.0,
         "transport_ms": (client_receive_time - dispatch_time) * 1000.0,
-        "server_queue_ms": server_queue_ms,
-        "e2e_from_target_ms": (finish_time - target_arrival_time) * 1000.0,
+        "response_header_to_first_token_ms": response_header_to_first_token_ms,
+        # Real vLLM per-request metrics (present when the server is started
+        # with --enable-per-request-metrics).
+        "server_queue_time_ms": server_metrics.get("queue_time_ms"),
+        "server_time_to_first_token_ms": server_metrics.get("time_to_first_token_ms"),
+        "server_generation_time_ms": server_metrics.get("generation_time_ms"),
+        "server_mean_itl_ms": server_metrics.get("mean_itl_ms"),
+        "e2e_from_target_ms": (finish_time - target_perf) * 1000.0,
         "e2e_from_dispatch_ms": (finish_time - dispatch_time) * 1000.0,
         "prompt_tokens": prompt_tokens,
         "output_tokens": completion_tokens or len(token_times),
@@ -139,9 +163,9 @@ async def send_one(
         "tbt_avg": tbt_avg,
         "token_times": token_times,
         "slo_type": "deadline",
-        # SLO is evaluated against the pre-generated target arrival, so the
-        # client and server use the same timing origin.
-        "slo_met": error is None and (finish_time - target_arrival_time) <= budget,
+        # SLO is evaluated against the trace-scheduled arrival, the same origin
+        # the server uses for deadline_wall.
+        "slo_met": error is None and (finish_time - target_perf) <= budget,
         "error": error,
     }
 
@@ -186,11 +210,30 @@ def summarize(records: list[dict], output: Path) -> dict:
         "client_scheduling_delay_p95_ms": percentile(
             [r["client_scheduling_delay_ms"] for r in succeeded], 0.95
         ),
-        "server_queue_p50_ms": percentile(
-            [r["server_queue_ms"] for r in succeeded if r.get("server_queue_ms") is not None], 0.50
+        "client_wake_jitter_p95_ms": percentile(
+            [r["client_wake_jitter_ms"] for r in succeeded], 0.95
         ),
-        "server_queue_p95_ms": percentile(
-            [r["server_queue_ms"] for r in succeeded if r.get("server_queue_ms") is not None], 0.95
+        "response_header_to_first_token_p95_ms": percentile(
+            [r["response_header_to_first_token_ms"] for r in succeeded
+             if r.get("response_header_to_first_token_ms") is not None], 0.95
+        ),
+        # Real server-side metrics; null when the server was started without
+        # --enable-per-request-metrics.
+        "server_queue_time_p50_ms": percentile(
+            [r["server_queue_time_ms"] for r in succeeded
+             if r.get("server_queue_time_ms") is not None], 0.50
+        ),
+        "server_queue_time_p95_ms": percentile(
+            [r["server_queue_time_ms"] for r in succeeded
+             if r.get("server_queue_time_ms") is not None], 0.95
+        ),
+        "server_ttft_p95_ms": percentile(
+            [r["server_time_to_first_token_ms"] for r in succeeded
+             if r.get("server_time_to_first_token_ms") is not None], 0.95
+        ),
+        "server_generation_time_p95_ms": percentile(
+            [r["server_generation_time_ms"] for r in succeeded
+             if r.get("server_generation_time_ms") is not None], 0.95
         ),
         "e2e_from_target_p95_ms": percentile(
             [r["e2e_from_target_ms"] for r in succeeded], 0.95

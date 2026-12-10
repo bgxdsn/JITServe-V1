@@ -9,3 +9,9 @@ __pycache__/
 
 # Large raw request-level traces can be regenerated; keep the small curated ones.
 experiments/results/*.jsonl
+
+# But the benchmark-v2 evidence set is committed on purpose so the numbers in
+# README / experiment_report can be re-derived from the exact same inputs.
+!experiments/results/v2/
+!experiments/results/v2/*.jsonl
+!experiments/results/v2/*.json

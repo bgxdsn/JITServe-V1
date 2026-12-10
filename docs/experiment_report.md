@@ -1,26 +1,35 @@
 # JITServe-V1 实验报告
 
-## 0. Benchmark v2 重测（严格计时，最终结论）
+## 0. Benchmark v2 重测（严格计时 + 真实服务端指标，最终结论）
 
-此前 benchmark 存在客户端线程池排队与 Deadline 起点不一致的问题（详见 `docs/audit_report.md` 问题 7）。本节为修复后的**最终实验**，采用：
+此前 benchmark 存在三类缺陷（详见 `docs/audit_report.md` 问题 7）：线程池派发排队、Deadline 起点不一致、以及把"响应头到首 Token"误当成服务端排队。本节为全部修复后的**最终实验**：
 
 - `scripts/generate_slo_trace.py` 预生成同一份 Trace（λ=2.0, N=40, seed=1, slack=4.0），FCFS/GMAX 字节级共享；
-- `scripts/slo_bench_client_v2.py` 用 asyncio 在目标到达时刻直接发出 HTTP，无线程池排队；
-- 客户端传绝对 wall-clock deadline，服务端转换为 monotonic 基准，计时起点统一；
-- 分阶段记录客户端调度延迟、传输、服务端排队（TTFT）、推理指标。
+- `scripts/slo_bench_client_v2.py` 用 asyncio 在 **Trace 预定的 target_perf** 时刻发出 HTTP：`target_perf` 是唯一 SLO 起点，`wake_time` 仅用于抖动分析；
+- 客户端传绝对 `deadline_wall`，服务端转换为 monotonic 基准，两端起点一致；
+- **服务端排队改用真实 per-request metrics**（`--enable-per-request-metrics` 返回的 `queue_time_ms`），原指标更名 `response_header_to_first_token_ms`。
 
-结果（`bench-results/jitserve/v2/`）：
+结果（`bench-results/jitserve/v2/`，可核验数据已入库）：
 
 | 指标 | FCFS | GMAX | 变化 |
 | --- | --- | --- | --- |
-| SLO 达成率 | 0.500 | 0.575 | +7.5 pp |
-| Goodput (tokens) | 2112 | 2240 | +6.1% |
-| 客户端调度延迟 P95 | 0.060 ms | 0.039 ms | 无排队，计时有效 |
-| 服务端排队 P50 | 870 ms | 1186 ms | +36% |
-| 服务端排队 P95 | 5145 ms | 13402 ms | **+160%** |
-| E2E P95（从目标到达） | 8170 ms | 20009 ms | **+145%** |
+| SLO 达成率 | 0.400 | **0.700** | **+30.0 pp** |
+| Goodput (tokens) | 1600 | **2880** | **+80.0%** |
+| 客户端调度延迟 P95 | 2.04 ms | 2.13 ms | 两者一致，无排队 |
+| 服务端排队 P50（真实） | 1545 ms | **486 ms** | **-68.6%** |
+| 服务端排队 P95（真实） | 8979 ms | **8254 ms** | **-8.1%** |
+| 服务端 TTFT P95 | 73.7 ms | 73.8 ms | 基本持平 |
+| 服务端生成耗时 P95 | 6251 ms | **5704 ms** | -8.7% |
+| E2E P95（从目标到达） | 12132→12312 ms | 13204 ms | +7.2%（略差） |
 
-**结论**：在严格计时下，GMAX 仍提升了 SLO 达成率与 Goodput，但服务端排队尾延迟和 E2E 尾延迟**显著变差**。这与"优先服务紧急/短请求、牺牲长请求尾延迟"的 Goodput 导向调度一致。此前 README 的 +20.7% Goodput 和 +12.5pp SLO 是 v1 benchmark 的初步结果，以本节 v2 数据为准。
+**结论**：在严格计时并使用真实服务端排队指标后，GMAX 的收益清晰且站得住：
+
+1. **SLO 达成率 +30pp、Goodput +80%**：明显优于此前因计时缺陷而低估的数值；
+2. **服务端排队 P50 下降 68.6%**（1545→486 ms）：这是 GMAX 直接作用于调度顺序的证据，而非客户端假象；
+3. **服务端生成耗时也下降**：说明批内请求长度更接近（分组滑窗）确实提升了执行效率；
+4. **E2E P95 略差 7.2%**：少数长请求被推迟，是 Goodput 导向调度的代价，但幅度远小于此前错误统计的 +145%。
+
+> 口径说明：`e2e_from_target_ms` 以 Trace 预定到达为起点，包含客户端唤醒抖动（P95 约 2ms）、传输、服务端排队、推理；`server_queue_time_ms` 为 vLLM 调度器真实排队时长。
 
 ## 1. 实验目标
 

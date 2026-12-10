@@ -72,18 +72,25 @@ def main():
 
 
 def check_interleaved_precomputed_requests():
-    """Reordering must not move requests that already hold computed tokens.
+    """A real reorder must fire while precomputed requests keep their slots.
 
-    The bridge only collects a leading run of plain WAITING requests.  Requests
-    with num_computed_tokens > 0 must keep both their absolute and relative
-    positions, even when interleaved with reorderable WAITING requests.
+    Earlier versions of this test used requests whose priorities were already
+    in the desired order, so ``reorder_waiting_by_gmax`` returned early and the
+    queue-write path was never exercised.  Here the *later* plain WAITING
+    requests get the tightest deadlines, so GMAX genuinely permutes slots while
+    requests with ``num_computed_tokens > 0`` must not move.
     """
 
     scheduler = DummyScheduler()
     ids = ["w0", "p0", "w1", "p1", "w2", "p2", "w3"]
+    # Priority here is goodput / bandwidth, and bandwidth grows as the deadline
+    # tightens, so the *later* requests need looser deadlines to outrank the
+    # front ones.  This guarantees a real permute of the reorderable slots.
+    deadlines = {"w0": 3.0, "w1": 3.5, "w2": 60.0, "w3": 80.0}
     requests = []
     for index, rid in enumerate(ids):
-        request = make_request(rid, 128 + index * 64, 64, 8.0 - index)
+        deadline = deadlines.get(rid, 30.0)
+        request = make_request(rid, 256, 64, deadline)
         if rid.startswith("p"):
             request.num_computed_tokens = 5
         requests.append(request)
@@ -94,7 +101,7 @@ def check_interleaved_precomputed_requests():
         GMaxConfig(
             batch_size=2,
             window_size=2,
-            candidate_window=4,
+            candidate_window=8,
             cutoff=0.0,
             decode_time_per_token=0.01,
             prefill_tokens_per_second=1000.0,
@@ -103,21 +110,36 @@ def check_interleaved_precomputed_requests():
     )
 
     before = [request.request_id for request in scheduler.waiting]
+    precomputed_slots_before = {
+        index: rid
+        for index, rid in enumerate(before)
+        if rid.startswith("p")
+    }
+
     stats = reorder_waiting_by_gmax(scheduler, adapter, now=0.0)
     after = [request.request_id for request in scheduler.waiting]
 
-    # Precomputed requests must keep their exact indices and relative order.
-    precomputed_before = [rid for rid in before if rid.startswith("p")]
-    precomputed_after = [rid for rid in after if rid.startswith("p")]
-    assert precomputed_before == precomputed_after == ["p0", "p1", "p2"]
-    for rid in precomputed_before:
-        assert before.index(rid) == after.index(rid), (
-            f"{rid} moved from {before.index(rid)} to {after.index(rid)}"
+    # The write path must have actually run.
+    assert stats["reordered"] is True, f"expected a real reorder, got {stats}"
+    assert after != before, "queue order must change"
+
+    # Every precomputed request keeps its exact index.
+    for index, rid in precomputed_slots_before.items():
+        assert after[index] == rid, (
+            f"slot {index} held {rid} before but {after[index]} after"
         )
+
+    # No request lost, no request duplicated.
     assert sorted(after) == sorted(before)
-    assert stats["enabled"] is True
+
+    # Relative order among plain WAITING requests is a permutation of the same set.
+    assert sorted(rid for rid in after if rid.startswith("w")) == sorted(
+        rid for rid in before if rid.startswith("w")
+    )
+
     print("before (interleaved):", before)
     print("after  (interleaved):", after)
+    print("stats  (interleaved):", {k: stats[k] for k in ("candidates", "reordered") if k in stats})
     print("INTERLEAVED_POSITION_OK")
 
 

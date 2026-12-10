@@ -67,13 +67,14 @@
   3. FCFS/GMAX 因完成速度不同、worker 空闲时刻不同，实际派发序列产生偏差，破坏对照公平性；
   4. 服务端 Deadline 起点是 EngineCore 收到请求时，客户端起点是 worker 内 arrival，二者不统一。
 - **影响**：此前 README 中的 Goodput/SLO 数字只能视为初步结果，不能当作严格验证的优化收益。
-- **修复（benchmark v2）**：
-  - 新增 `scripts/generate_slo_trace.py` 预生成完整确定性 Trace，FCFS/GMAX 读取同一份文件；
-  - `scripts/slo_bench_client_v2.py` 用 `asyncio` + `aiohttp` 在目标时刻由事件循环直接 `create_task` 发出 HTTP，不再有线程池排队；
-  - 分别记录 `target_arrival_time` / `dispatch_time` / `client_receive_time`；
-  - Trace 携带 `deadline_budget`，客户端传**绝对 wall-clock deadline**，服务端 `core.py` 将其转换为 scheduler 的 monotonic 基准，统一计时起点；
-  - 请求级 JSONL 记录客户端调度延迟、传输延迟、服务端排队（TTFT）、推理阶段指标。
-- **重测**：`scripts/rerun_with_v2_wsl.sh` 用同一 Trace 重跑 FCFS/GMAX，结果见 `docs/experiment_report.md` 的 v2 章节。旧数字已标注为"初步实验"，README 的性能结论以 v2 为准。
+- **修复（benchmark v2，已含第二轮 review 修正）**：
+  - `scripts/generate_slo_trace.py` 预生成完整确定性 Trace，FCFS/GMAX 读取同一份文件；
+  - `scripts/slo_bench_client_v2.py` 用 `asyncio` + `aiohttp` 在**Trace 预定的 `target_perf`** 时刻发出 HTTP，无线程池排队；
+  - `target_perf` 是唯一 SLO 起点；`wake_time` 仅记录事件循环唤醒抖动，**不再**用作 SLO 起点（修正了第一版 v2 仍以唤醒时刻计时的缺陷）；
+  - `client_scheduling_delay_ms = (dispatch_time - target_perf) × 1000`，`slo_met` 与 E2E 均以 `target_perf` 为起点；
+  - Trace 携带 `deadline_budget`，客户端传绝对 `deadline_wall`，服务端 `core.py` 转换为 monotonic 基准，两端起点一致；
+  - **服务端排队改用真实 per-request metrics**：解析 `--enable-per-request-metrics` 返回的 `queue_time_ms` / `time_to_first_token_ms` / `generation_time_ms`；原"响应头到首 Token"指标更名为 `response_header_to_first_token_ms`，不再冒充排队时间。
+- **重测**：`scripts/rerun_with_v2_wsl.sh` 用同一 Trace 重跑 FCFS/GMAX；结果、Trace 与两份逐请求 JSONL 已作为可核验数据提交到 `experiments/results/v2/`。结论见 `docs/experiment_report.md` 第 0 节。
 
 ### 问题 8【已修复】队列重排对部分计算请求的相对位置
 
