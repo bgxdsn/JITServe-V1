@@ -1,0 +1,1050 @@
+diff --git a/vllm/v1/core/sched/jitserve/__init__.py b/vllm/v1/core/sched/jitserve/__init__.py
+new file mode 100755
+index 0000000..af92471
+--- /dev/null
++++ b/vllm/v1/core/sched/jitserve/__init__.py
+@@ -0,0 +1,30 @@
++"""JITServe-V1: standalone SLO-aware scheduling modules for vLLM V1 adaptation.
++
++This package implements the CPU-side parts of the JITServe idea: request
++analysis, SLO tracking, GMAX-style candidate filtering and grouped batch
++selection.  It deliberately does not contain a GPU inference engine.  See
++``docs/scheduler_integration.md`` for how to hook these modules into vLLM V1.
++"""
++
++from .config import GMaxConfig, SLOType
++from .models import RequestInfo, RequestSLOState, AnalysisResult, ScoredRequest
++from .request_analyzer import RequestAnalyzer
++from .slo_tracker import SLOTracker
++from .gmax_policy import GMaxPolicy
++from .metrics import compute_metrics, percentile
++from .scheduler_adapter import JITServeSchedulerAdapter
++
++__all__ = [
++    "GMaxConfig",
++    "SLOType",
++    "RequestInfo",
++    "RequestSLOState",
++    "AnalysisResult",
++    "ScoredRequest",
++    "RequestAnalyzer",
++    "SLOTracker",
++    "GMaxPolicy",
++    "compute_metrics",
++    "percentile",
++    "JITServeSchedulerAdapter",
++]
+diff --git a/vllm/v1/core/sched/jitserve/config.py b/vllm/v1/core/sched/jitserve/config.py
+new file mode 100755
+index 0000000..b2a00b7
+--- /dev/null
++++ b/vllm/v1/core/sched/jitserve/config.py
+@@ -0,0 +1,62 @@
++from __future__ import annotations
++
++from dataclasses import dataclass
++from enum import Enum
++
++
++class SLOType(str, Enum):
++    """Supported first-version SLO types."""
++
++    DEADLINE = "deadline"
++    LATENCY = "latency"
++
++
++@dataclass
++class GMaxConfig:
++    """Configuration for the standalone GMAX-style scheduler.
++
++    The defaults are deliberately conservative and CPU-only.  They are not
++    tuned from the JITServe paper; tune them with your own RTX 5060 traces.
++    """
++
++    enabled: bool = True
++    batch_size: int = 8
++    window_size: int | None = None
++    candidate_window: int | None = None
++    cutoff: float = 0.8
++    use_candidate_filtering: bool = True
++    use_sliding_window: bool = True
++
++    # Heuristic timing model used by RequestAnalyzer.
++    decode_time_per_token: float = 0.02
++    prefill_tokens_per_second: float = 2000.0
++    prefill_fixed_overhead: float = 0.005
++    default_output_len: int = 128
++
++    # Avoid division by zero when a request has no explicit SLO pressure.
++    min_bandwidth: float = 1e-3
++    # "kth" = Priority(r_B), the B-th highest priority (JITServe paper).
++    batch_priority_mode: str = "kth"
++
++    def __post_init__(self) -> None:
++        if self.batch_size < 1:
++            raise ValueError("batch_size must be >= 1")
++        if not 0.0 <= self.cutoff <= 1.0:
++            raise ValueError("cutoff must be in [0, 1]")
++        if self.window_size is None:
++            self.window_size = self.batch_size
++        self.window_size = min(self.window_size, self.batch_size)
++        if self.window_size < 1:
++            raise ValueError("window_size must be >= 1")
++        if self.candidate_window is None:
++            self.candidate_window = max(self.batch_size * 4, 8)
++        if self.candidate_window < 1:
++            raise ValueError("candidate_window must be >= 1")
++        if self.decode_time_per_token <= 0:
++            raise ValueError("decode_time_per_token must be > 0")
++        if self.prefill_tokens_per_second <= 0:
++            raise ValueError("prefill_tokens_per_second must be > 0")
++        if self.min_bandwidth <= 0:
++            raise ValueError("min_bandwidth must be > 0")
++        if self.batch_priority_mode not in {"max", "avg", "kth"}:
++            raise ValueError("batch_priority_mode must be 'max', 'avg' or 'kth'")
+diff --git a/vllm/v1/core/sched/jitserve/gmax_policy.py b/vllm/v1/core/sched/jitserve/gmax_policy.py
+new file mode 100755
+index 0000000..c387e14
+--- /dev/null
++++ b/vllm/v1/core/sched/jitserve/gmax_policy.py
+@@ -0,0 +1,132 @@
++from __future__ import annotations
++
++import math
++
++from .config import GMaxConfig
++from .models import RequestInfo, RequestSLOState, ScoredRequest
++from .request_analyzer import RequestAnalyzer
++
++
++class GMaxPolicy:
++    """GMAX-style candidate filtering and grouped batch selection.
++
++    Workflow:
++      1. score every waiting request;
++      2. filter candidates with priority >= cutoff * batch_priority;
++      3. sort candidates by prompt length and slide a window;
++      4. choose the window with the highest summed priority.
++    """
++
++    def __init__(
++        self,
++        config: GMaxConfig | None = None,
++        analyzer: RequestAnalyzer | None = None,
++    ) -> None:
++        self.config = config or GMaxConfig()
++        self.analyzer = analyzer or RequestAnalyzer(self.config)
++
++    def score(
++        self,
++        requests: list[RequestInfo],
++        now: float | None = None,
++        states: dict[str, RequestSLOState] | None = None,
++    ) -> list[ScoredRequest]:
++        scored: list[ScoredRequest] = []
++        states = states or {}
++        for request in requests:
++            if request.is_finished():
++                continue
++            analysis = self.analyzer.analyze(
++                request, now=now, state=states.get(request.request_id)
++            )
++            if analysis.priority <= 0.0:
++                continue
++            scored.append(
++                ScoredRequest(request=request, analysis=analysis, priority=analysis.priority)
++            )
++        return scored
++
++    def batch_priority(self, scored: list[ScoredRequest]) -> float:
++        """Batch priority BP used by candidate filtering.
++
++        Paper definition: BP = Priority(r_B), the B-th highest priority in the
++        queue (smaller of max / kth when fewer than B requests are present).
++        ``max`` and ``avg`` are kept as ablation modes.
++        """
++
++        if not scored:
++            return 0.0
++        if self.config.batch_priority_mode == "max":
++            return max(item.priority for item in scored)
++        if self.config.batch_priority_mode == "avg":
++            return sum(item.priority for item in scored) / len(scored)
++        priorities = sorted((item.priority for item in scored), reverse=True)
++        index = min(self.config.batch_size, len(priorities)) - 1
++        return priorities[index]
++
++    def filter_candidates(self, scored: list[ScoredRequest]) -> list[ScoredRequest]:
++        if not scored or not self.config.use_candidate_filtering:
++            return list(scored)
++        bp = self.batch_priority(scored)
++        if bp <= 0.0 or math.isinf(bp):
++            return []
++        threshold = self.config.cutoff * bp
++        return [item for item in scored if item.priority >= threshold]
++
++    @staticmethod
++    def _prompt_variance(window: list[ScoredRequest]) -> float:
++        if not window:
++            return 0.0
++        lengths = [float(item.request.prompt_len) for item in window]
++        mean = sum(lengths) / len(lengths)
++        return sum((length - mean) ** 2 for length in lengths) / len(lengths)
++
++    def _sliding_windows(
++        self, scored: list[ScoredRequest], window_size: int
++    ) -> list[list[ScoredRequest]]:
++        ordered = sorted(scored, key=lambda item: (item.request.prompt_len, item.request.request_id))
++        if len(ordered) <= window_size:
++            return [ordered]
++        return [ordered[i : i + window_size] for i in range(len(ordered) - window_size + 1)]
++
++    def select_scored_batch(
++        self, scored: list[ScoredRequest]
++    ) -> list[ScoredRequest]:
++        if not scored:
++            return []
++
++        if not self.config.use_sliding_window:
++            top = sorted(
++                scored,
++                key=lambda item: (
++                    -item.priority,
++                    item.request.prompt_len,
++                    item.request.request_id,
++                ),
++            )[: self.config.batch_size]
++            return top
++
++        windows = self._sliding_windows(scored, self.config.window_size or self.config.batch_size)
++        best = max(
++            windows,
++            key=lambda window: (
++                sum(item.priority for item in window),
++                -self._prompt_variance(window),
++                -sum(item.request.prompt_len for item in window),
++            ),
++        )
++        return best
++
++    def select_candidates(
++        self,
++        requests: list[RequestInfo],
++        now: float | None = None,
++        states: dict[str, RequestSLOState] | None = None,
++    ) -> list[RequestInfo]:
++        """Return requests GMAX suggests for the next scheduling round."""
++
++        if not self.config.enabled:
++            return list(requests[: self.config.batch_size])
++        scored = self.score(requests, now=now, states=states)
++        candidates = self.filter_candidates(scored)
++        return [item.request for item in self.select_scored_batch(candidates)]
+diff --git a/vllm/v1/core/sched/jitserve/metrics.py b/vllm/v1/core/sched/jitserve/metrics.py
+new file mode 100755
+index 0000000..e8897b1
+--- /dev/null
++++ b/vllm/v1/core/sched/jitserve/metrics.py
+@@ -0,0 +1,84 @@
++from __future__ import annotations
++
++import math
++from collections.abc import Iterable, Sequence
++
++from .models import RequestSLOState
++
++
++def percentile(values: Sequence[float], q: float) -> float | None:
++    """Linear-interpolated percentile.  ``q`` is in [0, 1]."""
++
++    if not values:
++        return None
++    if not 0.0 <= q <= 1.0:
++        raise ValueError("q must be in [0, 1]")
++    ordered = sorted(values)
++    if len(ordered) == 1:
++        return ordered[0]
++    pos = (len(ordered) - 1) * q
++    lower = math.floor(pos)
++    upper = math.ceil(pos)
++    if lower == upper:
++        return ordered[lower]
++    weight = pos - lower
++    return ordered[lower] * (1.0 - weight) + ordered[upper] * weight
++
++
++def compute_metrics(
++    states: Iterable[RequestSLOState] | dict[str, RequestSLOState],
++    window_duration: float | None = None,
++) -> dict[str, object]:
++    """Compute goodput and latency metrics from tracked request states."""
++
++    if isinstance(states, dict):
++        all_states = list(states.values())
++    else:
++        all_states = list(states)
++
++    finished = [state for state in all_states if state.finish_time is not None]
++    met = [state for state in finished if state.slo_met]
++
++    goodput_tokens = sum(state.output_tokens for state in met)
++    total_tokens = sum(state.output_tokens for state in finished)
++    attainment = (len(met) / len(finished)) if finished else 0.0
++
++    ttfts = [state.ttft for state in finished if state.ttft is not None]
++    end_to_end = [
++        state.end_to_end_latency
++        for state in finished
++        if state.end_to_end_latency is not None
++    ]
++    tbt_intervals = [
++        b - a
++        for state in finished
++        for a, b in zip(state.output_token_times, state.output_token_times[1:])
++        if b >= a
++    ]
++
++    if window_duration is not None and window_duration > 0:
++        duration = window_duration
++    elif finished:
++        starts = [state.arrival_time for state in all_states]
++        ends = [state.finish_time for state in finished if state.finish_time is not None]
++        duration = max(ends) - min(starts) if ends and starts else 1.0
++    else:
++        duration = 1.0
++    if duration <= 0:
++        duration = 1.0
++
++    return {
++        "finished_requests": len(finished),
++        "slo_met_requests": len(met),
++        "slo_attainment": attainment,
++        "goodput_tokens": goodput_tokens,
++        "total_output_tokens": total_tokens,
++        "output_throughput_tokens_per_s": total_tokens / duration,
++        "goodput_tokens_per_s": goodput_tokens / duration,
++        "ttft_p50_ms": (percentile(ttfts, 0.50) or 0.0) * 1000.0,
++        "ttft_p95_ms": (percentile(ttfts, 0.95) or 0.0) * 1000.0,
++        "tbt_p50_ms": (percentile(tbt_intervals, 0.50) or 0.0) * 1000.0,
++        "tbt_p95_ms": (percentile(tbt_intervals, 0.95) or 0.0) * 1000.0,
++        "e2e_p95_ms": (percentile(end_to_end, 0.95) or 0.0) * 1000.0,
++        "e2e_p99_ms": (percentile(end_to_end, 0.99) or 0.0) * 1000.0,
++    }
+diff --git a/vllm/v1/core/sched/jitserve/models.py b/vllm/v1/core/sched/jitserve/models.py
+new file mode 100755
+index 0000000..d1c0af1
+--- /dev/null
++++ b/vllm/v1/core/sched/jitserve/models.py
+@@ -0,0 +1,97 @@
++from __future__ import annotations
++
++from dataclasses import dataclass, field
++
++from .config import SLOType
++
++
++@dataclass
++class RequestInfo:
++    """Minimal request view required by the scheduler modules.
++
++    In a real vLLM integration, fill these fields from the engine request and
++    use a monotonic clock for all timestamps.
++    """
++
++    request_id: str
++    prompt_len: int
++    output_len_est: int | None = None
++    arrival_time: float = 0.0
++    deadline: float | None = None
++    slo_type: SLOType = SLOType.DEADLINE
++    ttft_slo: float | None = None
++    tbt_slo: float | None = None
++    output_tokens_generated: int = 0
++    first_token_time: float | None = None
++    finish_time: float | None = None
++    last_token_time: float | None = None
++    output_token_times: list[float] = field(default_factory=list)
++    metadata: dict[str, object] = field(default_factory=dict)
++
++    def __post_init__(self) -> None:
++        if self.prompt_len < 0:
++            raise ValueError("prompt_len must be >= 0")
++        if self.output_len_est is not None and self.output_len_est < 0:
++            raise ValueError("output_len_est must be >= 0")
++        if self.output_tokens_generated < 0:
++            raise ValueError("output_tokens_generated must be >= 0")
++
++    def is_finished(self) -> bool:
++        if self.finish_time is not None:
++            return True
++        return (
++            self.output_len_est is not None
++            and self.output_tokens_generated >= self.output_len_est
++        )
++
++
++@dataclass
++class RequestSLOState:
++    """Logical SLO state tracked by :class:`SLOTracker`."""
++
++    request_id: str
++    arrival_time: float
++    prompt_len: int = 0
++    deadline: float | None = None
++    slo_type: SLOType = SLOType.DEADLINE
++    ttft_slo: float | None = None
++    tbt_slo: float | None = None
++    first_token_time: float | None = None
++    finish_time: float | None = None
++    output_tokens: int = 0
++    last_token_time: float | None = None
++    ttft: float | None = None
++    avg_tbt: float | None = None
++    slo_met: bool = False
++    output_token_times: list[float] = field(default_factory=list)
++
++    @property
++    def end_to_end_latency(self) -> float | None:
++        if self.finish_time is None:
++            return None
++        return self.finish_time - self.arrival_time
++
++
++@dataclass
++class AnalysisResult:
++    """Output of :class:`RequestAnalyzer`."""
++
++    request_id: str
++    output_length_est: int
++    output_length_rem: int
++    remaining_time: float | None
++    estimated_generation_time: float
++    required_bandwidth: float
++    goodput: float
++    priority: float
++    feasible: bool
++    note: str = ""
++
++
++@dataclass
++class ScoredRequest:
++    """A request annotated with analyzer output and GMAX priority."""
++
++    request: RequestInfo
++    analysis: AnalysisResult
++    priority: float
+diff --git a/vllm/v1/core/sched/jitserve/request_analyzer.py b/vllm/v1/core/sched/jitserve/request_analyzer.py
+new file mode 100755
+index 0000000..d530ed1
+--- /dev/null
++++ b/vllm/v1/core/sched/jitserve/request_analyzer.py
+@@ -0,0 +1,121 @@
++from __future__ import annotations
++
++import math
++
++from .config import GMaxConfig, SLOType
++from .models import AnalysisResult, RequestInfo, RequestSLOState
++
++
++class RequestAnalyzer:
++    """Heuristic first-version request analyzer.
++
++    It estimates remaining output length, remaining generation time, required
++    service bandwidth, expected goodput and GMAX priority.  It intentionally
++    does not include a QRF output-length predictor.
++    """
++
++    def __init__(self, config: GMaxConfig | None = None) -> None:
++        self.config = config or GMaxConfig()
++
++    def analyze(
++        self,
++        request: RequestInfo,
++        now: float | None = None,
++        state: RequestSLOState | None = None,
++    ) -> AnalysisResult:
++        cfg = self.config
++        now = request.arrival_time if now is None else now
++
++        output_est = (
++            request.output_len_est
++            if request.output_len_est is not None
++            else cfg.default_output_len
++        )
++        if state is not None and state.output_tokens > request.output_tokens_generated:
++            request.output_tokens_generated = state.output_tokens
++
++        output_rem = max(output_est - request.output_tokens_generated, 0)
++
++        if request.is_finished() or output_rem == 0:
++            return AnalysisResult(
++                request_id=request.request_id,
++                output_length_est=output_est,
++                output_length_rem=0,
++                remaining_time=None if request.deadline is None else request.deadline - now,
++                estimated_generation_time=0.0,
++                required_bandwidth=0.0,
++                goodput=0.0,
++                priority=0.0,
++                feasible=True,
++                note="finished_or_no_remaining_output",
++            )
++
++        started = request.first_token_time is not None or request.output_tokens_generated > 0
++        prefill_time = (
++            0.0
++            if started
++            else request.prompt_len / cfg.prefill_tokens_per_second
++            + cfg.prefill_fixed_overhead
++        )
++        decode_time = cfg.decode_time_per_token
++        estimated_generation_time = prefill_time + output_rem * decode_time
++
++        if request.slo_type == SLOType.DEADLINE:
++            if request.deadline is None:
++                required_bandwidth = 0.0
++                feasible = True
++                note = "no_deadline"
++            else:
++                remaining_time = request.deadline - now
++                if remaining_time <= 0:
++                    required_bandwidth = math.inf
++                    feasible = False
++                    note = "deadline_already_passed"
++                else:
++                    required_bandwidth = estimated_generation_time / remaining_time
++                    feasible = required_bandwidth <= 1.0
++                    note = "deadline"
++        elif request.slo_type == SLOType.LATENCY:
++            pressures: list[float] = []
++            if request.ttft_slo is not None and not started:
++                pressures.append(prefill_time / max(request.ttft_slo, 1e-9))
++            if request.tbt_slo is not None:
++                pressures.append(decode_time / max(request.tbt_slo, 1e-9))
++            required_bandwidth = max(pressures, default=0.0)
++            feasible = required_bandwidth <= 1.0
++            note = "latency"
++        else:
++            required_bandwidth = 0.0
++            feasible = True
++            note = "unknown_slo_type"
++
++        goodput = float(output_rem) if feasible else 0.0
++        effective_bandwidth = max(required_bandwidth, cfg.min_bandwidth)
++        priority = goodput / effective_bandwidth
++
++        remaining_time = (
++            None if request.deadline is None else request.deadline - now
++        )
++
++        return AnalysisResult(
++            request_id=request.request_id,
++            output_length_est=output_est,
++            output_length_rem=output_rem,
++            remaining_time=remaining_time,
++            estimated_generation_time=estimated_generation_time,
++            required_bandwidth=required_bandwidth,
++            goodput=goodput,
++            priority=priority,
++            feasible=feasible,
++            note=note,
++        )
++
++    def calculate_priority(
++        self,
++        request: RequestInfo,
++        now: float | None = None,
++        state: RequestSLOState | None = None,
++    ) -> float:
++        """Convenience wrapper for tests and ablation experiments."""
++
++        return self.analyze(request, now=now, state=state).priority
+diff --git a/vllm/v1/core/sched/jitserve/scheduler_adapter.py b/vllm/v1/core/sched/jitserve/scheduler_adapter.py
+new file mode 100755
+index 0000000..6f65c70
+--- /dev/null
++++ b/vllm/v1/core/sched/jitserve/scheduler_adapter.py
+@@ -0,0 +1,75 @@
++from __future__ import annotations
++
++import time
++
++from .config import GMaxConfig
++from .gmax_policy import GMaxPolicy
++from .metrics import compute_metrics
++from .models import RequestInfo
++from .request_analyzer import RequestAnalyzer
++from .slo_tracker import SLOTracker
++
++
++class JITServeSchedulerAdapter:
++    """CPU-side adapter that mimics the scheduler hook points.
++
++    This class does not execute model inference.  It shows the lifecycle and
++    records selection overhead.  A real vLLM V1 integration should call
++    ``select_for_schedule`` from the native scheduling loop while leaving
++    KV-cache allocation, token budget and preemption to vLLM.
++    """
++
++    def __init__(self, config: GMaxConfig | None = None) -> None:
++        self.config = config or GMaxConfig()
++        self.tracker = SLOTracker()
++        self.analyzer = RequestAnalyzer(self.config)
++        self.policy = GMaxPolicy(self.config, self.analyzer)
++        self.last_selection: dict[str, object] = {}
++
++    def on_arrival(
++        self, request: RequestInfo, timestamp: float | None = None
++    ) -> None:
++        self.tracker.on_request_arrival(request, timestamp=timestamp)
++
++    def on_first_token(
++        self, request_id: str, timestamp: float | None = None
++    ) -> None:
++        self.tracker.on_first_token(request_id, timestamp=timestamp)
++
++    def on_token_generated(
++        self, request_id: str, timestamp: float | None = None
++    ) -> None:
++        self.tracker.on_token_generated(request_id, timestamp=timestamp)
++
++    def on_finished(
++        self,
++        request_id: str,
++        timestamp: float | None = None,
++        output_tokens: int | None = None,
++    ) -> None:
++        self.tracker.on_request_finished(
++            request_id, timestamp=timestamp, output_tokens=output_tokens
++        )
++
++    def select_for_schedule(
++        self,
++        waiting_requests: list[RequestInfo],
++        now: float | None = None,
++    ) -> list[RequestInfo]:
++        start = time.perf_counter()
++        selected = self.policy.select_candidates(
++            waiting_requests,
++            now=now,
++            states=self.tracker.states(),
++        )
++        elapsed_ms = (time.perf_counter() - start) * 1000.0
++        self.last_selection = {
++            "candidate_count": len(waiting_requests),
++            "selected_count": len(selected),
++            "selected_request_ids": [request.request_id for request in selected],
++            "selection_overhead_ms": elapsed_ms,
++        }
++        return selected
++
++    def metrics(self, window_duration: float | None = None) -> dict[str, object]:
++        return compute_metrics(self.tracker.states(), window_duration=window_duration)
+diff --git a/vllm/v1/core/sched/jitserve/slo_tracker.py b/vllm/v1/core/sched/jitserve/slo_tracker.py
+new file mode 100755
+index 0000000..f59229b
+--- /dev/null
++++ b/vllm/v1/core/sched/jitserve/slo_tracker.py
+@@ -0,0 +1,119 @@
++from __future__ import annotations
++
++import time
++
++from .config import SLOType
++from .models import RequestInfo, RequestSLOState
++
++
++class SLOTracker:
++    """Tracks request-level TTFT, TBT, deadline and SLO outcome.
++
++    All timestamps should come from a monotonic clock.  If a timestamp is
++    omitted, ``time.perf_counter`` is used.
++    """
++
++    def __init__(self) -> None:
++        self._states: dict[str, RequestSLOState] = {}
++
++    @staticmethod
++    def _now(timestamp: float | None) -> float:
++        return time.perf_counter() if timestamp is None else timestamp
++
++    def on_request_arrival(
++        self, request: RequestInfo, timestamp: float | None = None
++    ) -> RequestSLOState:
++        state = RequestSLOState(
++            request_id=request.request_id,
++            arrival_time=self._now(timestamp if timestamp is not None else request.arrival_time),
++            prompt_len=request.prompt_len,
++            deadline=request.deadline,
++            slo_type=request.slo_type,
++            ttft_slo=request.ttft_slo,
++            tbt_slo=request.tbt_slo,
++        )
++        self._states[request.request_id] = state
++        return state
++
++    def on_first_token(
++        self, request_id: str, timestamp: float | None = None
++    ) -> RequestSLOState:
++        state = self._state(request_id)
++        ts = self._now(timestamp)
++        if state.first_token_time is None:
++            state.first_token_time = ts
++            state.ttft = ts - state.arrival_time
++        state.last_token_time = ts
++        return state
++
++    def on_token_generated(
++        self, request_id: str, timestamp: float | None = None
++    ) -> RequestSLOState:
++        state = self._state(request_id)
++        ts = self._now(timestamp)
++        state.output_token_times.append(ts)
++        state.output_tokens += 1
++        state.last_token_time = ts
++
++        if state.first_token_time is None:
++            state.first_token_time = ts
++            state.ttft = ts - state.arrival_time
++
++        intervals = [
++            b - a
++            for a, b in zip(state.output_token_times, state.output_token_times[1:])
++            if b >= a
++        ]
++        if intervals:
++            state.avg_tbt = sum(intervals) / len(intervals)
++        return state
++
++    def on_request_finished(
++        self,
++        request_id: str,
++        timestamp: float | None = None,
++        output_tokens: int | None = None,
++    ) -> RequestSLOState:
++        state = self._state(request_id)
++        state.finish_time = self._now(timestamp)
++        if output_tokens is not None:
++            state.output_tokens = output_tokens
++        state.slo_met = self.evaluate(request_id)
++        return state
++
++    def evaluate(self, request_id: str) -> bool:
++        """Evaluate SLO satisfaction.  Call after finish for definitive result."""
++
++        state = self._state(request_id)
++
++        if state.slo_type == SLOType.DEADLINE:
++            if state.deadline is None:
++                return True
++            if state.finish_time is None:
++                return state.arrival_time <= state.deadline
++            return state.finish_time <= state.deadline
++
++        if state.slo_type == SLOType.LATENCY:
++            if state.ttft_slo is not None:
++                if state.ttft is None or state.ttft > state.ttft_slo:
++                    return False
++            if state.tbt_slo is not None and state.avg_tbt is not None:
++                if state.avg_tbt > state.tbt_slo:
++                    return False
++            return True
++
++        return True
++
++    def state(self, request_id: str) -> RequestSLOState:
++        return self._state(request_id)
++
++    def states(self) -> dict[str, RequestSLOState]:
++        return dict(self._states)
++
++    def _state(self, request_id: str) -> RequestSLOState:
++        try:
++            return self._states[request_id]
++        except KeyError as exc:
++            raise KeyError(
++                f"unknown request_id={request_id!r}; call on_request_arrival first"
++            ) from exc
+diff --git a/vllm/v1/core/sched/jitserve/vllm_bridge.py b/vllm/v1/core/sched/jitserve/vllm_bridge.py
+new file mode 100755
+index 0000000..d2c6051
+--- /dev/null
++++ b/vllm/v1/core/sched/jitserve/vllm_bridge.py
+@@ -0,0 +1,182 @@
++"""Bridge between standalone JITServe modules and vLLM V1 scheduler objects.
++
++This module uses duck typing so it can be imported on Windows (without vLLM)
++and inside the vLLM source tree.  It never imports vLLM at module load time.
++"""
++
++from __future__ import annotations
++
++import logging
++import time
++from typing import Any
++
++logger = logging.getLogger("vllm.jitserve")
++
++from .config import GMaxConfig, SLOType
++from .gmax_policy import GMaxPolicy
++from .models import RequestInfo
++from .scheduler_adapter import JITServeSchedulerAdapter
++
++DEFAULT_DEADLINE_SLACK = 2.0
++DEFAULT_OUTPUT_LEN = 128
++
++
++def get_slo_metadata(request: Any) -> dict[str, Any]:
++    """Read optional SLO metadata attached to a vLLM Request.
++
++    Benchmark clients or an API-server middleware can attach a dict to
++    ``request.jitserve_slo``, e.g.::
++
++        {"slo_type": "deadline", "deadline": 123.4}
++        {"slo_type": "latency", "ttft_slo": 0.5, "tbt_slo": 0.05}
++
++    If absent, a heuristic deadline is generated so the integration can be
++    smoke-tested without changing the API server.
++    """
++
++    metadata = getattr(request, "jitserve_slo", None)
++    return dict(metadata) if isinstance(metadata, dict) else {}
++
++
++def request_to_info(request: Any, now: float) -> RequestInfo:
++    """Convert a vLLM V1 Request into the standalone RequestInfo view."""
++
++    prompt_ids = getattr(request, "prompt_token_ids", None)
++    prompt_len = len(prompt_ids) if prompt_ids is not None else 0
++
++    sampling_params = getattr(request, "sampling_params", None)
++    max_tokens = getattr(sampling_params, "max_tokens", None) if sampling_params else None
++    output_est = max_tokens if isinstance(max_tokens, int) and max_tokens > 0 else DEFAULT_OUTPUT_LEN
++
++    output_token_ids = getattr(request, "output_token_ids", None)
++    generated = len(output_token_ids) if output_token_ids is not None else 0
++
++    metadata = get_slo_metadata(request)
++    slo_type_value = metadata.get("slo_type", "deadline")
++    try:
++        slo_type = SLOType(slo_type_value)
++    except ValueError:
++        slo_type = SLOType.DEADLINE
++
++    deadline = metadata.get("deadline")
++    if deadline is None and slo_type == SLOType.DEADLINE:
++        deadline = (
++            now
++            + DEFAULT_DEADLINE_SLACK
++            + prompt_len / 1000.0
++            + output_est * 0.02
++        )
++
++    return RequestInfo(
++        request_id=request.request_id,
++        prompt_len=prompt_len,
++        output_len_est=output_est,
++        arrival_time=request.arrival_time,
++        deadline=deadline,
++        slo_type=slo_type,
++        ttft_slo=metadata.get("ttft_slo"),
++        tbt_slo=metadata.get("tbt_slo"),
++        output_tokens_generated=generated,
++        first_token_time=getattr(request, "jitserve_first_token_time", None),
++        metadata=metadata,
++    )
++
++
++def reorder_waiting_by_gmax(
++    scheduler: Any,
++    adapter: JITServeSchedulerAdapter,
++    now: float,
++) -> dict[str, Any]:
++    """Reorder the head of ``scheduler.waiting`` using GMAX suggestions.
++
++    The reordering is deliberately confined to plain WAITING requests at the
++    head, mirroring vLLM's own cache-aware reordering.  Requests that hold KV
++    blocks or are already partially computed keep their exact positions.
++
++    Only FCFS queues should call this: PriorityRequestQueue orders requests by
++    a heap invariant that this positional reorder would violate.
++    """
++
++    start = time.perf_counter()
++    config: GMaxConfig = adapter.config
++    if not config.enabled:
++        return {"enabled": False, "selection_overhead_ms": 0.0}
++
++    policy_obj = getattr(scheduler, "policy", None)
++    policy_name = getattr(policy_obj, "name", "")
++    if policy_name and policy_name != "FCFS":
++        return {"enabled": False, "reason": "non_fcfs_queue", "selection_overhead_ms": 0.0}
++
++    queue = scheduler.waiting
++    window = config.candidate_window or max(config.batch_size * 4, 8)
++    head = []
++    for request in queue:
++        if len(head) >= window:
++            break
++        if getattr(request, "status", None) is not None:
++            status_name = getattr(request.status, "name", "")
++            if status_name and status_name != "WAITING":
++                continue
++        if getattr(request, "num_computed_tokens", 0):
++            continue
++        head.append(request)
++
++    # Register WAITING requests with the SLO tracker so analyzer state is live.
++    # This is the minimal hook: full TTFT/TBT events still need engine-side
++    # callbacks (see docs/audit_report.md for the honest scope).
++    for request in head:
++        if request.request_id not in adapter.tracker.states():
++            adapter.on_arrival(request_to_info(request, now), timestamp=request.arrival_time)
++
++    views = [request_to_info(request, now) for request in head]
++    scored = adapter.policy.score(views, now=now, states=adapter.tracker.states())
++    candidates = adapter.policy.filter_candidates(scored)
++    batch = adapter.policy.select_scored_batch(candidates)
++    batch_ids = [item.request.request_id for item in batch]
++    overhead_ms = (time.perf_counter() - start) * 1000.0
++    adapter.last_selection = {
++        "candidate_count": len(head),
++        "selected_count": len(batch_ids),
++        "selected_request_ids": batch_ids,
++        "selection_overhead_ms": overhead_ms,
++    }
++    if len(head) < 2 or not batch_ids:
++        return {"enabled": True, "candidates": len(head), "reordered": False,
++                "selection_overhead_ms": overhead_ms}
++
++    by_id = {request.request_id: request for request in head}
++    selected_set = set(batch_ids)
++    ordered = [by_id[rid] for rid in batch_ids if rid in by_id]
++    ordered.extend(
++        request for request in head if request.request_id not in selected_set
++    )
++
++    original_ids = [request.request_id for request in head]
++    ordered_ids = [request.request_id for request in ordered]
++    if ordered_ids == original_ids:
++        return {
++            "enabled": True,
++            "candidates": len(head),
++            "reordered": False,
++            "selected_request_ids": batch_ids,
++            "selection_overhead_ms": overhead_ms,
++        }
++
++    queue.remove_requests(head)
++    for request in reversed(ordered):
++        queue.prepend_request(request)
++
++    logger.info(
++        "JITServe GMAX reorder: candidates=%s selected=%s before=%s after=%s",
++        len(head),
++        batch_ids,
++        original_ids,
++        ordered_ids,
++    )
++    return {
++        "enabled": True,
++        "candidates": len(head),
++        "reordered": True,
++        "selected_request_ids": batch_ids,
++        "selection_overhead_ms": overhead_ms,
++    }
+diff --git a/vllm/v1/core/sched/scheduler.py b/vllm/v1/core/sched/scheduler.py
+index e27b0ab..07465f5 100644
+--- a/vllm/v1/core/sched/scheduler.py
++++ b/vllm/v1/core/sched/scheduler.py
+@@ -1,6 +1,7 @@
+ # SPDX-License-Identifier: Apache-2.0
+ # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
+ import itertools
++import os
+ import time
+ from collections import defaultdict, deque
+ from collections.abc import Iterable
+@@ -62,6 +63,8 @@ from vllm.v1.core.sched.request_queue import (
+     SchedulingPolicy,
+     create_request_queue,
+ )
++from vllm.v1.core.sched.jitserve import GMaxConfig, JITServeSchedulerAdapter
++from vllm.v1.core.sched.jitserve.vllm_bridge import reorder_waiting_by_gmax
+ from vllm.v1.core.sched.utils import check_stop, remove_all
+ from vllm.v1.core.single_type_kv_cache_manager import MambaManager
+ from vllm.v1.engine import (
+@@ -444,6 +447,23 @@ class Scheduler(SchedulerInterface):
+             self.scheduler_config.cache_aware_admission_threshold
+         )
+ 
++        # JITServe-V1: optional SLO-aware reordering of the WAITING queue.
++        self.jitserve = None
++        if os.environ.get("JITSERVE_ENABLED", "0") == "1":
++            self.jitserve = JITServeSchedulerAdapter(
++                GMaxConfig(
++                    enabled=True,
++                    batch_size=self.max_num_running_reqs,
++                    cutoff=float(os.environ.get("JITSERVE_CUTOFF", "0.8")),
++                    use_candidate_filtering=os.environ.get(
++                        "JITSERVE_NO_FILTER", "0"
++                    ) != "1",
++                    use_sliding_window=os.environ.get(
++                        "JITSERVE_NO_WINDOW", "0"
++                    ) != "1",
++                )
++            )
++
+         self.has_mamba_layers = kv_cache_config.has_mamba_layers
+         self.needs_kv_cache_zeroing = kv_cache_config.needs_kv_cache_zeroing
+         self.need_mamba_block_aligned_split = (
+@@ -1074,6 +1094,13 @@ class Scheduler(SchedulerInterface):
+             if self.cache_aware_window and not defer_prefills:
+                 self._reorder_waiting_by_cached_prefix()
+ 
++            # JITServe-V1: GMAX suggests an order for the next WAITING batch.
++            # Native allocation, token budget and preemption stay unchanged.
++            if self.jitserve is not None:
++                self.jitserve.reorder_stats = reorder_waiting_by_gmax(
++                    self, self.jitserve, scheduled_timestamp
++                )
++
+             step_skipped_waiting: deque[Request] = deque()
+             step_skipped_kv_holding: deque[Request] = deque()
+             step_skipped_async_kv: deque[Request] = deque()
+diff --git a/vllm/v1/engine/core.py b/vllm/v1/engine/core.py
+index 01348c2..586afcc 100644
+--- a/vllm/v1/engine/core.py
++++ b/vllm/v1/engine/core.py
+@@ -1,6 +1,7 @@
+ # SPDX-License-Identifier: Apache-2.0
+ # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
+ import gc
++import json
+ import os
+ import queue
+ import signal
+@@ -1330,6 +1331,22 @@ class EngineCore:
+         req = Request.from_engine_core_request(
+             request, self.request_block_hasher, frontend_hashes
+         )
++        # JITServe-V1: attach SLO metadata sent through OpenAI vllm_xargs.
++        # Clients send: {"vllm_xargs": {"jitserve_slo": "<json string>"}}.
++        # deadline_slack is converted here to a monotonic deadline so
++        # it is comparable with the scheduler's time.monotonic() clock.
++        if params is not None and params.extra_args:
++            slo_json = params.extra_args.get("jitserve_slo")
++            if isinstance(slo_json, str):
++                try:
++                    slo = json.loads(slo_json)
++                    if isinstance(slo, dict):
++                        slack = slo.pop("deadline_slack", None)
++                        if slack is not None:
++                            slo["deadline"] = time.monotonic() + float(slack)
++                        req.jitserve_slo = slo
++                except (TypeError, ValueError):
++                    pass
+         if req.use_structured_output:
+             # Note on thread safety: no race condition.
+             # `grammar_init` is only invoked in input processing thread. For
