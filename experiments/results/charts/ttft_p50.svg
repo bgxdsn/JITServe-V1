@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="640" height="320" viewBox="0 0 640 320">
+<rect width="100%" height="100%" fill="white"/>
+<text x="320.0" y="28" text-anchor="middle" font-size="18" font-family="sans-serif" fill="#1f2937">TTFT P50 (ms, mean over repeats)</text>
+<line x1="70" y1="260" x2="620" y2="260" stroke="#9ca3af"/>
+<line x1="70" y1="50" x2="70" y2="260" stroke="#9ca3af"/>
+<text x="70" y="38" font-size="12" font-family="sans-serif" fill="#6b7280">ms</text>
+<rect x="131.9" y="77.4" width="151.2" height="182.6" fill="#3b82f6" rx="4"/>
+<text x="207.5" y="69.4" text-anchor="middle" font-size="12" font-family="sans-serif" fill="#374151">5888.62</text>
+<text x="207.5" y="282.0" text-anchor="middle" font-size="12" font-family="sans-serif" fill="#374151">FCFS</text>
+<rect x="406.9" y="235.2" width="151.2" height="24.8" fill="#ef4444" rx="4"/>
+<text x="482.5" y="227.2" text-anchor="middle" font-size="12" font-family="sans-serif" fill="#374151">801.34</text>
+<text x="482.5" y="282.0" text-anchor="middle" font-size="12" font-family="sans-serif" fill="#374151">GMAX</text>
+</svg>

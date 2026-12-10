@@ -1,0 +1,8 @@
+{"request_id": "req_0000", "arrival_time": 0.0, "prompt_len": 128, "output_len_est": 64, "deadline": 2.0, "slo_type": "deadline", "workload_kind": "short"}
+{"request_id": "req_0001", "arrival_time": 0.2, "prompt_len": 512, "output_len_est": 128, "deadline": 4.2, "slo_type": "deadline", "workload_kind": "medium"}
+{"request_id": "req_0002", "arrival_time": 0.4, "prompt_len": 1024, "output_len_est": 256, "deadline": 8.4, "slo_type": "deadline", "workload_kind": "long"}
+{"request_id": "req_0003", "arrival_time": 0.6, "prompt_len": 256, "output_len_est": 128, "deadline": 5.6, "slo_type": "deadline", "workload_kind": "decode"}
+{"request_id": "req_0004", "arrival_time": 0.8, "prompt_len": 256, "output_len_est": 128, "slo_type": "latency", "ttft_slo": 0.5, "tbt_slo": 0.05, "workload_kind": "decode"}
+{"request_id": "req_0005", "arrival_time": 1.0, "prompt_len": 100, "output_len_est": 30, "deadline": 1.8, "slo_type": "deadline", "workload_kind": "short"}
+{"request_id": "req_0006", "arrival_time": 1.2, "prompt_len": 900, "output_len_est": 200, "deadline": 7.2, "slo_type": "deadline", "workload_kind": "long"}
+{"request_id": "req_0007", "arrival_time": 1.4, "prompt_len": 150, "output_len_est": 60, "deadline": 3.4, "slo_type": "deadline", "workload_kind": "short"}

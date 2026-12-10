@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="640" height="320" viewBox="0 0 640 320">
+<rect width="100%" height="100%" fill="white"/>
+<text x="320.0" y="28" text-anchor="middle" font-size="18" font-family="sans-serif" fill="#1f2937">Ablation: Goodput by variant (seed=1)</text>
+<line x1="70" y1="260" x2="620" y2="260" stroke="#9ca3af"/>
+<line x1="70" y1="50" x2="70" y2="260" stroke="#9ca3af"/>
+<text x="70" y="38" font-size="12" font-family="sans-serif" fill="#6b7280">tokens</text>
+<rect x="100.9" y="128.4" width="75.6" height="131.6" fill="#3b82f6" rx="4"/>
+<text x="138.8" y="120.4" text-anchor="middle" font-size="12" font-family="sans-serif" fill="#374151">1984.00</text>
+<text x="138.8" y="282.0" text-anchor="middle" font-size="12" font-family="sans-serif" fill="#374151">FCFS</text>
+<rect x="238.4" y="98.6" width="75.6" height="161.4" fill="#ef4444" rx="4"/>
+<text x="276.2" y="90.6" text-anchor="middle" font-size="12" font-family="sans-serif" fill="#374151">2432.00</text>
+<text x="276.2" y="282.0" text-anchor="middle" font-size="12" font-family="sans-serif" fill="#374151">Priority</text>
+<rect x="375.9" y="98.6" width="75.6" height="161.4" fill="#10b981" rx="4"/>
+<text x="413.8" y="90.6" text-anchor="middle" font-size="12" font-family="sans-serif" fill="#374151">2432.00</text>
+<text x="413.8" y="282.0" text-anchor="middle" font-size="12" font-family="sans-serif" fill="#374151">GMAX</text>
+<rect x="513.4" y="77.4" width="75.6" height="182.6" fill="#f59e0b" rx="4"/>
+<text x="551.2" y="69.4" text-anchor="middle" font-size="12" font-family="sans-serif" fill="#374151">2752.00</text>
+<text x="551.2" y="282.0" text-anchor="middle" font-size="12" font-family="sans-serif" fill="#374151">NoFilter</text>
+</svg>

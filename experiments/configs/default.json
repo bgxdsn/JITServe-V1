@@ -1,0 +1,12 @@
+{
+  "batch_size": 8,
+  "cutoff": 0.8,
+  "use_candidate_filtering": true,
+  "use_sliding_window": true,
+  "decode_time_per_token": 0.02,
+  "prefill_tokens_per_second": 2000.0,
+  "prefill_fixed_overhead": 0.005,
+  "default_output_len": 128,
+  "arrival_rates": [0.5, 1.0, 2.0],
+  "repeats": 3
+}
