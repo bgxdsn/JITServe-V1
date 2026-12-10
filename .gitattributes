@@ -1,0 +1,21 @@
+# Normalise line endings to LF so the worktree stays byte-identical to the
+# committed blobs.  Without this, core.autocrlf=true rewrites files to CRLF on
+# checkout, which makes `git status` report phantom modifications and breaks the
+# benchmark's clean-worktree guard.  LF is also required for the shell scripts
+# that run under WSL.
+
+* text=auto eol=lf
+
+*.sh   text eol=lf
+*.py   text eol=lf
+*.md   text eol=lf
+*.toml text eol=lf
+*.json text eol=lf
+*.jsonl text eol=lf
+*.patch text eol=lf
+
+# Binary artefacts must never be line-ending converted.
+*.png binary
+*.jpg binary
+*.pdf binary
+*.safetensors binary
