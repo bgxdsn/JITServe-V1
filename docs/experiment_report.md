@@ -33,26 +33,28 @@
 
 ### 0.2 多 seed 交替顺序配对实验（收敛验收）
 
-为避免单次实验偶然性与"固定先跑某策略"的预热偏差，用 `scripts/run_multiseed_pair_wsl.sh` 对 seed 1–4 各生成独立 Trace（λ=2.0、40 请求、slack=4.0），每个 seed 内 FCFS/GMAX **共享同一 Trace** 配对；按 seed 奇偶**交替启动顺序**（seed1/3 先 FCFS，seed2/4 先 GMAX），测量前统一预热 4 次。8 次运行全部完整性校验通过（40/40 请求成功，三项服务端指标覆盖率 100%）。
+为避免单次实验偶然性与"固定先跑某策略"的预热偏差，用 `scripts/run_multiseed_pair_wsl.sh` 对 seed 1–4 各生成独立 Trace（λ=2.0、40 请求、slack=4.0），每个 seed 内 FCFS/GMAX **共享同一 Trace** 配对；按 seed 奇偶**交替启动顺序**（seed1/3 先 FCFS，seed2/4 先 GMAX），测量前统一预热 4 次且要求 4/4 全部成功（失败即中止）。8 次运行全部完整性校验通过（40/40 请求成功，三项服务端指标覆盖率 100%）。
+
+本次数据采集于干净 commit `adcbea5`：两个工作树均为 CLEAN（`jitserve_dirty=false`、`vllm_dirty=false`），SHA 与 `EXPECT_*_SHA` 严格匹配，且脚本直接执行仓库内的 `scripts/`（无仓库外副本）。
 
 **均值 [min, max]**：
 
 | 指标 | FCFS | GMAX | 变化 | seed 一致性 |
 | --- | --- | --- | --- | --- |
-| SLO 达成率 | 0.250 [0.100, 0.425] | **0.575 [0.450, 0.675]** | **+32.5 pp** | 4/4 GMAX 更优 |
-| Goodput (tokens) | 1120 [448, 1792] | **2528 [1792, 3648]** | **+125.7%** | 4/4 GMAX 更优 |
-| 服务端排队 P50 | 4528 ms | **907 ms** | **-80.0%** | 4/4 GMAX 更优 |
-| 服务端排队 P95 | 10433 ms | 15673 ms | **+50.2%** | 3/4 GMAX 更差 |
-| E2E P95 | 13470 ms | 21285 ms | **+58.0%** | 4/4 GMAX 更差 |
+| SLO 达成率 | 0.200 [0.100, 0.425] | **0.463 [0.350, 0.600]** | **+26.2 pp** | 4/4 GMAX 更优 |
+| Goodput (tokens) | 800 [320, 1728] | **1856 [1280, 2368]** | **+132.0%** | 4/4 GMAX 更优 |
+| 服务端排队 P50 | 5203 ms | **1078 ms** | **-79.3%** | 4/4 GMAX 更优 |
+| 服务端排队 P95 | 12122 ms | 16420 ms | **+35.5%** | 4/4 GMAX 更差 |
+| E2E P95 | 15348 ms | 21756 ms | **+41.7%** | 4/4 GMAX 更差 |
 
-**结论**：收益与代价方向在多 seed 上高度一致——GMAX 稳定提升 SLO 达成率、Goodput 和中位数排队时间，同时稳定恶化尾延迟。这说明：
+**结论**：收益与代价方向在 4 个 seed 上完全一致——GMAX 稳定提升 SLO 达成率、Goodput 和中位数排队时间，同时稳定恶化尾延迟。这说明：
 
 1. GMAX 的 Goodput 收益不是单次实验的偶然，而是可复现的策略效果（4/4 seed 同向）；
 2. 尾延迟代价同样是策略固有属性，来自"优先服务紧急/短请求导致长请求排队"；
-3. 中位数改善而尾延迟恶化，本质是分布形状变化，符合 Goodput 最大化目标（论文同样以 goodput 而非 p95 为优化目标）。
-4. 个别 seed（如 seed=3 的 GMAX Queue P95 达 24.2s）波动明显，说明单 seed 结论不可靠，需多 seed 统计才能下判断。
+3. 中位数改善而尾延迟恶化，本质是分布形状变化，符合 Goodput 最大化目标（论文同样以 goodput 而非 p95 为优化目标）；
+4. 单个 seed 的绝对值波动很大（如 seed4 FCFS SLO 仅 0.10、GMAX 0.35），说明单 seed 结论不可靠，需多 seed 统计才能下判断。
 
-环境元数据（两仓库 SHA 非 null、GPU、模型指纹、Python/PyTorch/CUDA、`JITSERVE_ENABLED`/`CUTOFF`、`RATE`/`COUNT`/`SLACK`/并发、Trace 参数、时间戳）记录在每份 `*_summary.json` 的 `environment` / `policy` / `load` / `run` / `server_args` 字段。
+环境元数据（两仓库 SHA 与 dirty 标志、GPU、模型指纹、Python/PyTorch/CUDA、`JITSERVE_ENABLED`/`CUTOFF`、`RATE`/`COUNT`/`SLACK`/并发/`warmup_requests`、Trace 参数、时间戳）记录在每份 `*_summary.json` 的 `environment` / `policy` / `load` / `run` / `server_args` 字段。
 
 ## 1. 实验目标
 

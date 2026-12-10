@@ -2,19 +2,19 @@
   "output": "/home/jhb/vllm-opt/bench-results/jitserve/multiseed/gmax_s3.jsonl",
   "requests": 40,
   "succeeded": 40,
-  "slo_met": 22,
-  "slo_attainment": 0.55,
-  "goodput_tokens": 2176,
+  "slo_met": 24,
+  "slo_attainment": 0.6,
+  "goodput_tokens": 2368,
   "total_output_tokens": 5312,
-  "client_scheduling_delay_p95_ms": 1.9113121505142767,
-  "client_wake_jitter_p95_ms": 1.8888291494477012,
-  "response_header_to_first_token_p95_ms": 24287.7557480996,
-  "server_queue_time_p50_ms": 1346.4964554996186,
-  "server_queue_time_p95_ms": 24230.998186000208,
-  "server_ttft_p95_ms": 73.90175540067503,
-  "server_generation_time_p95_ms": 6520.6901422993715,
-  "dispatch_to_headers_p95_ms": 4.331765300230465,
-  "e2e_from_target_p95_ms": 30319.875333800155,
+  "client_scheduling_delay_p95_ms": 2.3380571465168023,
+  "client_wake_jitter_p95_ms": 2.3082456467818693,
+  "response_header_to_first_token_p95_ms": 13585.175910249189,
+  "server_queue_time_p50_ms": 1065.8303900017927,
+  "server_queue_time_p95_ms": 13515.835833800327,
+  "server_ttft_p95_ms": 75.005117051478,
+  "server_generation_time_p95_ms": 6722.119110100721,
+  "dispatch_to_headers_p95_ms": 5.477884249557974,
+  "e2e_from_target_p95_ms": 20077.829089699473,
   "validation": {
     "requests": 40,
     "succeeded": 40,
@@ -29,9 +29,11 @@
     "vllm_git_sha": "ebaa329023d19cc974900d76348f9c05d30fdcd0",
     "vllm_git_branch": "feature/jitserve-v1-integration",
     "vllm_source_path": "/home/jhb/vllm-opt/vllm-src",
-    "jitserve_git_sha": "65980a3a8b01026f7028b81db37b1ba29a8d55cc",
+    "vllm_dirty": false,
+    "jitserve_git_sha": "adcbea5790a0ad3c6d658a8e38f6e8f2b536ca72",
     "jitserve_git_branch": "feature/jitserve-v1-integration",
     "jitserve_repo_path": "/mnt/c/Users/13694/WorkBuddy/2026-12-09-22-57-47",
+    "jitserve_dirty": false,
     "model": {
       "name": "Qwen3-0.6B",
       "path": "/home/jhb/huggingface/Qwen3-0.6B",
@@ -62,7 +64,8 @@
     "rate": 2.0,
     "count": 40,
     "deadline_slack": 4.0,
-    "client_concurrency": 64
+    "client_concurrency": 64,
+    "warmup_requests": 4
   },
   "run": {
     "seed": 3,
@@ -70,7 +73,7 @@
     "trace_requests": 40,
     "trace_first_offset": 0.135881152,
     "trace_last_offset": 18.276942048,
-    "timestamp": "2026-12-10T23:53:33.982116+08:00"
+    "timestamp": "2026-12-11T00:22:20.082759+08:00"
   },
   "server_args": "--served-model-name Qwen3-0.6B --host 127.0.0.1 --port 8000 --dtype half --max-model-len 2048 --gpu-memory-utilization 0.75 --max-num-seqs 4 --enforce-eager --enable-per-request-metrics"
 }

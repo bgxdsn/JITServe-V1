@@ -2,9 +2,11 @@
   "vllm_git_sha": "ebaa329023d19cc974900d76348f9c05d30fdcd0",
   "vllm_git_branch": "feature/jitserve-v1-integration",
   "vllm_source_path": "/home/jhb/vllm-opt/vllm-src",
-  "jitserve_git_sha": "65980a3a8b01026f7028b81db37b1ba29a8d55cc",
+  "vllm_dirty": false,
+  "jitserve_git_sha": "adcbea5790a0ad3c6d658a8e38f6e8f2b536ca72",
   "jitserve_git_branch": "feature/jitserve-v1-integration",
   "jitserve_repo_path": "/mnt/c/Users/13694/WorkBuddy/2026-12-09-22-57-47",
+  "jitserve_dirty": false,
   "model": {
     "name": "Qwen3-0.6B",
     "path": "/home/jhb/huggingface/Qwen3-0.6B",
