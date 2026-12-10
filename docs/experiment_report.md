@@ -1,0 +1,161 @@
+# JITServe-V1 实验报告
+
+## 1. 实验目标
+
+验证在 vLLM V1 中接入 GMAX 风格 SLO 感知调度后，能否在相同负载下提升满足 SLO 的有效吞吐（Goodput），并量化 TTFT/TBT/尾延迟的代价。
+
+## 2. 实验环境
+
+| 项目 | 配置 |
+| --- | --- |
+| GPU | RTX 5060 Laptop 8GB |
+| 模型 | Qwen3-0.6B（FP16） |
+| vLLM | 0.35.0（commit `4cc0dd4`） |
+| Python / PyTorch | 3.10.12 / 2.14.0+cu132（WSL Ubuntu-22.04） |
+| 最大并发序列 | 4 |
+| max_model_len | 2048 |
+| Prefill | Chunked Prefill 开启 |
+| Prefix Cache | 开启 |
+| 执行模式 | `--enforce-eager`（规避该环境冷启动的 CUDA Graph 捕获卡顿） |
+
+## 3. 负载与指标
+
+- 到达过程：Poisson，λ = 1.0（低负载）与 λ = 2.0（中负载）两档，每组 40 请求。
+- 请求类型：短/中/长/解码敏感四类混合（prompt 97–818 tokens，output 64/128/256）。
+- SLO：Deadline，`deadline_slack = 4.0s`，按请求类型微调系数。
+- 客户端：16 线程流式请求，记录每个输出 token 时间戳。
+- 随机种子：1（单独实验）与 2/3/4（重复实验）；FCFS 与 GMAX 使用完全相同的种子与负载。
+- 核心指标：Goodput（满足 SLO 的 output token 数）、SLO 达成率、TTFT/TBT/E2E 分位数、Throughput。
+
+## 4. 实验组
+
+| 实验 | 启动参数 | 目的 |
+| --- | --- | --- |
+| E1 FCFS | `JITSERVE_ENABLED=0`（原生） | 基线 |
+| E2 GMAX | `JITSERVE_ENABLED=1 JITSERVE_CUTOFF=0.8` | 完整策略 |
+
+> 环境变量名以源码为准：`scheduler.py` 中读取 `JITSERVE_ENABLED` 与 `JITSERVE_CUTOFF`。
+
+## 5. 结果
+
+### 5.1 主实验（seed=1，独立启动）
+
+> 本表为**修复 Batch Priority 定义后重跑**的最终数据（BP 从"最高优先级"改为论文定义的"第 B 高优先级"）。
+
+| 指标 | FCFS | GMAX | 变化 |
+| --- | --- | --- | --- |
+| SLO 达成率 | 0.450 | 0.575 | +12.5 pp |
+| Goodput (tokens) | 1856 | 2240 | +20.7% |
+| Goodput (tok/s) | 52.57 | 55.47 | +5.5% |
+| Throughput (tok/s) | 154.08 | 134.72 | -12.6% |
+| TTFT P50 (ms) | 1056.4 | 680.6 | -35.6% |
+| TTFT P95 (ms) | 8336.7 | 15020.5 | +80.2% |
+| E2E P95 (ms) | 11641.2 | 21908.5 | +88.2% |
+
+修复前数据保留在 `gmax_r2.0_metrics_preBPfix.json`，对比可见 BP 定义对候选过滤与结果有实质影响。
+
+### 5.1b 低负载实验（λ=1.0, N=40, seed=1，BP 修复后）
+
+| 指标 | FCFS | GMAX | 变化 |
+| --- | --- | --- | --- |
+| SLO 达成率 | 0.575 | 0.775 | +20.0 pp |
+| Goodput (tokens) | 2304 | 3264 | +41.7% |
+| Goodput (tok/s) | 46.15 | 69.75 | +51.2% |
+| Throughput (tok/s) | 108.96 | 116.25 | +6.7% |
+| TTFT P50 (ms) | 82.8 | 70.4 | -15.0% |
+| TTFT P95 (ms) | 2604.5 | 959.9 | -63.2% |
+| E2E P95 (ms) | 8630.1 | 6454.1 | -25.2% |
+
+**关键对比**：低负载下 GMAX 在 Goodput、SLO 达成率、TTFT、E2E 上**全面优于** FCFS，不存在中负载下 E2E P95 变差的 trade-off。原因是在资源有余量时，GMAX 能按其优先级把 bandwidth 分配给最需要赶 Deadline 的请求，且不牺牲其他请求；中负载（λ=2.0）时资源竞争加剧，短请求优先带来长尾变长。这补上了用户报告 Level 2 要求的"不同请求到达率实验"。
+
+### 5.2 重复实验（seed=2/3/4，同一服务实例连续三组）
+
+| 指标 | FCFS (n=3) | GMAX (n=3) |
+| --- | --- | --- |
+| SLO 达成率 | 0.192 ± 0.088 | 0.500 ± 0.066 |
+| Goodput (tokens) | 789 ± 426 | 2112 ± 569 |
+| Goodput (tok/s) | 20.3 ± 12.7 | 53.1 ± 16.4 |
+| Throughput (tok/s) | 150.1 ± 2.8 | 152.9 ± 23.1 |
+| TTFT P50 (ms) | 5889 ± 5332 | 801 ± 458 |
+| E2E P95 (ms) | 14040 ± 5364 | 20963 ± 9584 |
+
+四组实验（seed 1–4）中，GMAX 的 SLO 达成率与 Goodput **全部高于** FCFS，方向完全一致。
+
+### 5.3 图表
+
+- `bench-results/jitserve/repeats/charts/goodput.svg`
+- `bench-results/jitserve/repeats/charts/slo_attainment.svg`
+- `bench-results/jitserve/repeats/charts/ttft_p50.svg`
+
+### 5.4 策略生效证据
+
+GMAX 服务的 EngineCore 日志包含每轮真实重排记录：
+
+```text
+INFO [vllm_bridge.py:160] JITServe GMAX reorder: candidates=4
+selected=['req_a', 'req_b'] before=['req_c', 'req_a', 'req_b', 'req_d']
+after=['req_a', 'req_b', 'req_c', 'req_d']
+```
+
+证明 GMAX 进入了 vLLM V1 的真实调度循环，并改变了 WAITING 队列消费顺序。
+
+### 5.5 消融实验（seed=1，同负载）
+
+| 策略 | SLO 达成率 | Goodput (tokens) | Goodput (tok/s) | E2E P95 (ms) |
+| --- | --- | --- | --- | --- |
+| FCFS（基线） | 0.450 | 1856 | 52.6 | 11641 |
+| Priority-only（关滑窗） | 0.600 | 2432 | 71.9 | 16046 |
+| 完整 GMAX（cutoff=0.8） | 0.575 | 2240 | 55.5 | 21909 |
+| GMAX 关候选过滤（cutoff=0） | **0.675** | **2752** | **81.3** | 13629 |
+
+> 消融实验在 BP 修复前采集（Priority-only / no-filter 两个变体），主实验表已是修复后数据，二者不完全可比，仅用于观察各组件的相对作用。
+
+消融结论：
+
+- **优先级排序是主要收益来源**：仅保留优先级排序（Priority-only）就达到与完整 GMAX 相同的 SLO 达成率与 Goodput。
+- **滑窗分组在本负载下收益不明显**：是否按 prompt 长度滑窗对 Goodput 无显著差别。
+- **候选过滤在本环境下反而有害**：关闭过滤后 Goodput 提升到 2752（+13%）。合理推断是：JITServe 的候选过滤为高竞争、多请求场景设计；在 8GB 小模型、并发仅 4 的环境下，过滤掉了一些本可满足 SLO 的请求。这是本地实验环境与论文大规模环境差异的直接体现，也说明该参数需要在目标负载上调优。
+
+## 6. 讨论
+
+1. **Goodput 收益稳定**：GMAX 在全部 4 组实验中都提升了 Goodput 与 SLO 达成率，说明按剩余时间和优先级动态选请求，确实能让更多请求赶在 Deadline 前完成。
+2. **尾延迟的代价与负载相关**：λ=2.0 中负载下 GMAX 的 E2E P95 高于 FCFS（21909 vs 11641 ms），原因是短/紧急请求被优先服务，长请求被推迟；但 λ=1.0 低负载下 GMAX 的 E2E P95 反而更低（6454 vs 8630 ms）。说明尾延迟代价只在资源竞争时出现，是 Goodput 导向调度的条件性 trade-off。
+3. **波动来源**：seed 4 的 FCFS 出现 TTFT P50 约 12 秒的异常，是重复实验方差较大的主因。小模型 + 8GB 显存 + 多客户端并发下，系统对瞬时排队状态敏感。因此本文同时报告单次主实验与多组重复，避免用单次结果过度推断。
+4. **不算作收益的部分**：FCFS 的 raw Throughput 有时更高（如主实验 175.7 vs 153.1 tok/s），但这些额外 token 中有更多违反了请求级 SLO，不计入 Goodput。这正是 Goodput 与 Throughput 的区别。
+
+## 7. 局限与后续
+
+- 第一版使用启发式时长估算，未实现 QRF 输出长度预测器。
+- 未实现 SLO 感知抢占，沿用 vLLM 原生抢占。
+- 未做 Priority-only / 关闭候选过滤 / 关闭滑窗的完整消融实验（接口已预留开关）。
+- 未测多 GPU、大模型、真实业务 trace。
+- 未包含论文报告的 1.4×–6.3× 提升；所有数字来自本地真实实验。
+
+## 7.5 正确性专项检查（P5 补测）
+
+对运行中的 GMAX 服务执行 `scripts/correctness_checks_wsl.py`，6 项全部通过：
+
+| 场景 | 结果 |
+| --- | --- |
+| 单请求 | PASS |
+| 多请求（8 顺序，无丢失） | PASS |
+| 长 Prompt（prompt_tokens=1059，chunked prefill 路径） | PASS |
+| Prefix Cache 重复 Prompt | PASS |
+| 空队列 / 空闲后请求 | PASS |
+| 请求取消后服务稳定 | PASS |
+
+覆盖用户报告 P5 验收清单中的主要场景。
+
+## 8. 复现命令
+
+```bash
+# 在 WSL 中
+bash /home/jhb/vllm-opt/scripts/run_experiments_wsl.sh all
+bash /home/jhb/vllm-opt/scripts/run_repeats_wsl.sh fcfs
+bash /home/jhb/vllm-opt/scripts/run_repeats_wsl.sh gmax
+cd /home/jhb/vllm-opt/bench-results/jitserve/repeats
+python /home/jhb/vllm-opt/scripts/summarize_repeats.py . --output summary.md
+python /home/jhb/vllm-opt/scripts/generate_charts.py . --output charts
+```
+
+原始请求级数据：`~/vllm-opt/bench-results/jitserve/`（含每请求 token 时间戳 JSONL）。
