@@ -117,6 +117,43 @@ def versions() -> dict:
     return info
 
 
+def git_is_dirty(repo: Path) -> bool:
+    """True when the worktree has uncommitted or untracked changes."""
+
+    try:
+        out = subprocess.run(
+            ["git", "-C", str(repo), "status", "--porcelain"],
+            capture_output=True, text=True, timeout=20, check=True,
+        )
+        return bool(out.stdout.strip())
+    except Exception as exc:  # noqa: BLE001
+        print(f"ERROR: git status failed for {repo}: {exc}", file=sys.stderr)
+        raise SystemExit(2) from exc
+
+
+def git_dirty_files(repo: Path, limit: int = 10) -> list[str]:
+    try:
+        out = subprocess.run(
+            ["git", "-C", str(repo), "status", "--porcelain"],
+            capture_output=True, text=True, timeout=20, check=True,
+        )
+        return [line for line in out.stdout.splitlines() if line.strip()][:limit]
+    except Exception:  # noqa: BLE001
+        return []
+
+
+def require_clean(label: str, repo: Path) -> None:
+    if git_is_dirty(repo):
+        detail = "\n    ".join(git_dirty_files(repo))
+        print(
+            f"ERROR: {label} worktree is not CLEAN at {repo};\n"
+            f"    {detail}\n"
+            "    commit or remove these changes before running the benchmark",
+            file=sys.stderr,
+        )
+        raise SystemExit(2)
+
+
 def require_sha(label: str, sha: str | None, expected: str, repo: Path) -> str:
     """Return the verified SHA or exit non-zero.  Never allow a silent null."""
 
@@ -150,6 +187,10 @@ def main() -> None:
     vllm_repo = Path(args.vllm_repo)
     jitserve_repo = Path(args.jitserve_repo)
 
+    # A dirty worktree means the SHA no longer identifies the code that runs.
+    require_clean("vLLM", vllm_repo)
+    require_clean("JITServe-V1", jitserve_repo)
+
     vllm_sha = require_sha("vLLM", git_sha(vllm_repo), args.expect_vllm_sha, vllm_repo)
     jitserve_sha = require_sha(
         "JITServe-V1", git_sha(jitserve_repo), args.expect_jitserve_sha, jitserve_repo
@@ -159,9 +200,11 @@ def main() -> None:
         "vllm_git_sha": vllm_sha,
         "vllm_git_branch": git_branch(vllm_repo),
         "vllm_source_path": str(vllm_repo),
+        "vllm_dirty": False,
         "jitserve_git_sha": jitserve_sha,
         "jitserve_git_branch": git_branch(jitserve_repo),
         "jitserve_repo_path": str(jitserve_repo),
+        "jitserve_dirty": False,
         "model": {
             "name": args.model_name,
             **model_revision(args.model_path),

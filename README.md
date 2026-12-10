@@ -98,16 +98,23 @@ wsl -d Ubuntu-22.04 -- bash -lc \
 
 ### 4. 多 seed 配对实验（收敛验收，推荐用于结论）
 
+脚本在 `set -u` 下运行，**三个环境变量都必须提供**，缺一个会直接报错退出：
+
 ```bash
-EXPECT_VLLM_SHA=<vllm fork commit> \
-  wsl -d Ubuntu-22.04 -- bash -lc "bash /home/jhb/vllm-opt/scripts/run_multiseed_pair_wsl.sh"
+JITSERVE_REPO=/path/to/JITServe-V1 \
+EXPECT_JITSERVE_SHA=<JITServe-V1 当前提交> \
+EXPECT_VLLM_SHA=<vllm fork 当前提交> \
+  wsl -d Ubuntu-22.04 -- bash -lc \
+  "bash /path/to/JITServe-V1/scripts/run_multiseed_pair_wsl.sh"
 ```
 
-对 seed 1/2/3 各生成一份独立 Trace，每个 seed 跑 FCFS 与 GMAX 配对，输出到 `bench-results/jitserve/multiseed/`。脚本会：
+对 **seed 1/2/3/4** 各生成一份独立 Trace，每个 seed 跑 FCFS 与 GMAX 配对，输出到 `bench-results/jitserve/multiseed/`。脚本会：
 
-- 启动服务前用 `collect_env_meta.py` 校验 vLLM 源码 commit 与 `EXPECT_VLLM_SHA` 一致，不符则退出；
-- 在每份 `summary.json` 中写入两仓库 Git SHA、模型、dtype、GPU 型号与显存、Python/PyTorch/CUDA 版本、服务端启动参数、Trace 参数与时间戳；
-- 汇总用 `summarize_multiseed.py` 产出均值与波动范围。
+- 启动前用 `collect_env_meta.py` 校验两个仓库的 **工作树必须 CLEAN**（`git status --porcelain` 为空），且 commit 与 `EXPECT_*_SHA` 一致，否则退出；
+- 直接执行 `$JITSERVE_REPO/scripts/` 下的脚本，**不存在仓库外的第二份副本**，保证跑的就是提交过的代码；
+- 按 seed 奇偶**交替启动顺序**（1/3 先 FCFS，2/4 先 GMAX），测量前统一预热，预热失败即中止；
+- 在每份 `summary.json` 写入两仓库 SHA 与 `*_dirty: false`、模型指纹、`JITSERVE_ENABLED`/`CUTOFF`、`RATE`/`COUNT`/`SLACK`/并发/`warmup_requests`、Trace 参数与时间戳；
+- 汇总用 `summarize_multiseed.py`，**以 seed 为 key 配对**（不依赖文件顺序），并逐份校验 `validation.ok` 与 SHA 一致性。
 
 已提交的可核验数据：`experiments/results/multiseed/`（Trace、逐请求 JSONL、带环境元数据的 summary、汇总表），数字可逐条复算。
 

@@ -7,15 +7,20 @@
 #   seed=3: FCFS -> GMAX
 #   seed=4: GMAX -> FCFS
 #
-# Every summary.json records environment metadata (both repo SHAs, GPU,
-# model/versions) plus the exact run parameters needed to reproduce it.
+# ALL helper scripts are executed from "$JITSERVE_REPO/scripts" -- there is no
+# second copy of the toolchain, so what runs is exactly what is committed.
+#
+# Required environment:
+#   JITSERVE_REPO         path to the JITServe-V1 worktree (must be CLEAN)
+#   EXPECT_JITSERVE_SHA   expected commit of that worktree
+#   EXPECT_VLLM_SHA       expected commit of the vLLM fork
 set -euo pipefail
 
-ROOT=/home/jhb/vllm-opt
-VENV=$ROOT/.venv
-SCRIPTS=$ROOT/scripts
-PY=$VENV/bin/python
-RESULTS=$ROOT/bench-results/jitserve/multiseed
+VENV=${VENV:-/home/jhb/vllm-opt/.venv}
+PY=${VENV}/bin/python
+VLLM_REPO=${VLLM_REPO:-/home/jhb/vllm-opt/vllm-src}
+MODEL_PATH=${MODEL_PATH:-/home/jhb/huggingface/Qwen3-0.6B}
+RESULTS=${RESULTS:-/home/jhb/vllm-opt/bench-results/jitserve/multiseed}
 
 RATE=${RATE:-2.0}
 COUNT=${COUNT:-40}
@@ -31,6 +36,16 @@ DTYPE=${DTYPE:-half}
 : "${EXPECT_JITSERVE_SHA:?set EXPECT_JITSERVE_SHA to the expected JITServe-V1 commit}"
 : "${EXPECT_VLLM_SHA:?set EXPECT_VLLM_SHA to the expected vLLM fork commit}"
 
+# Execute the committed toolchain, never an out-of-tree copy.
+SCRIPTS="$JITSERVE_REPO/scripts"
+for required in collect_env_meta.py generate_slo_trace.py slo_bench_client_v2.py \
+                bench_validation.py summarize_multiseed.py wait_server.sh; do
+  if [ ! -f "$SCRIPTS/$required" ]; then
+    echo "ERROR: missing $SCRIPTS/$required" >&2
+    exit 2
+  fi
+done
+
 CUTOFF=${JITSERVE_CUTOFF:-0.8}
 SERVER_ARGS="--served-model-name ${MODEL_NAME} --host 127.0.0.1 --port 8000 \
 --dtype ${DTYPE} --max-model-len 2048 --gpu-memory-utilization 0.75 \
@@ -40,7 +55,7 @@ mkdir -p "$RESULTS"
 
 echo "===== environment check ====="
 "$PY" "$SCRIPTS/collect_env_meta.py" \
-  --vllm-repo "$ROOT/vllm-src" \
+  --vllm-repo "$VLLM_REPO" \
   --jitserve-repo "$JITSERVE_REPO" \
   --expect-vllm-sha "$EXPECT_VLLM_SHA" \
   --expect-jitserve-sha "$EXPECT_JITSERVE_SHA" \
@@ -59,7 +74,7 @@ start_server() {
   local name=$1 enabled=$2 seed=$3
   echo "===== starting $name (seed=$seed) ====="
   JITSERVE_ENABLED="$enabled" JITSERVE_CUTOFF="$CUTOFF" \
-    "$VENV/bin/vllm" serve "/home/jhb/huggingface/${MODEL_NAME}" \
+    "$VENV/bin/vllm" serve "$MODEL_PATH" \
       $SERVER_ARGS >| "$RESULTS/${name}_s${seed}_server.log" 2>&1 &
   if ! bash "$SCRIPTS/wait_server.sh" 200; then
     echo "server failed"; tail -30 "$RESULTS/${name}_s${seed}_server.log"; exit 1
@@ -67,15 +82,24 @@ start_server() {
 }
 
 warmup() {
-  # Identical warm-up for both policies so the first measured run is not
-  # advantaged or penalised by a cold engine.
+  # Identical warm-up for both policies. A failed warm-up is fatal: it would
+  # silently measure a cold engine.
   echo "===== warmup ($WARMUP requests) ====="
+  local ok=0 code
   for _ in $(seq 1 "$WARMUP"); do
-    curl -s -m 60 http://127.0.0.1:8000/v1/completions \
-      -H 'Content-Type: application/json' \
-      -d "{\"model\":\"${MODEL_NAME}\",\"prompt\":\"warmup latency token\",\"max_tokens\":16,\"temperature\":0}" \
-      > /dev/null || true
+    code=$(curl -s -m 60 -o /dev/null -w '%{http_code}' \
+        http://127.0.0.1:8000/v1/completions \
+        -H 'Content-Type: application/json' \
+        -d "{\"model\":\"${MODEL_NAME}\",\"prompt\":\"warmup latency token\",\"max_tokens\":16,\"temperature\":0}" || true)
+    if [ "$code" = "200" ]; then
+      ok=$((ok + 1))
+    fi
   done
+  echo "warmup succeeded: $ok/$WARMUP"
+  if [ "$ok" -ne "$WARMUP" ]; then
+    echo "ERROR: warmup failed ($ok/$WARMUP); aborting to avoid a cold measurement" >&2
+    exit 1
+  fi
 }
 
 run_one() {
@@ -93,10 +117,10 @@ run_one() {
 
   "$PY" - "$summary" "$RESULTS/env_meta.json" "$seed" "$trace" \
         "$name" "$enabled" "$CUTOFF" "$RATE" "$COUNT" "$SLACK" \
-        "$CONCURRENCY" "$SERVER_ARGS" <<'PYEOF'
+        "$CONCURRENCY" "$SERVER_ARGS" "$WARMUP" <<'PYEOF'
 import json, sys, datetime, pathlib
 (summary_path, env_path, seed, trace, policy, enabled, cutoff,
- rate, count, slack, concurrency, server_args) = sys.argv[1:13]
+ rate, count, slack, concurrency, server_args, warmup) = sys.argv[1:14]
 summary = json.loads(pathlib.Path(summary_path).read_text())
 env = json.loads(pathlib.Path(env_path).read_text())
 trace_path = pathlib.Path(trace)
@@ -112,6 +136,7 @@ summary["load"] = {
     "count": int(count),
     "deadline_slack": float(slack),
     "client_concurrency": int(concurrency),
+    "warmup_requests": int(warmup),
 }
 summary["run"] = {
     "seed": int(seed),
