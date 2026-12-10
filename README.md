@@ -4,13 +4,24 @@
 
 以 vLLM 0.35.0 为推理底座，将 JITServe 的 SLO-aware 调度思想（Request Analyzer / SLO Tracker / GMAX）适配到 vLLM V1 Scheduler，并在 RTX 5060 8GB + Qwen3-0.6B 上完成真实推理实验。
 
+## 仓库分工
+
+项目采用双仓库交付，职责分离：
+
+- **算法与文档仓库（本仓库）**：`bgxdsn/JITServe-V1`。记录算法实现思路、设计差异、实验方案与结果、审计结论、简历写法；同时保留独立可测试的 CPU 侧算法包、可 `git apply` 的源码补丁与实验工具链。
+- **源码集成仓库（vLLM fork）**：`bgxdsn/vllm` 的 `feature/jitserve-v1-integration` 分支。承载完整的 vLLM 源码级改造，基于上游固定 commit `4cc0dd4cb95e7cbe783e2532778520cfda95b914`（v0.35.0）。检出该分支即可得到包含全部集成改动的完整 vLLM，可与上游逐行对比。
+
+本仓库的 `patches/vllm_gmax.patch` 与该 fork 分支内容等价，供不检出完整 vLLM 时审阅差异使用。
+
+> 说明：fork 分支的推送依赖仓库写权限；本仓库内容与 fork 分支的对应关系见 `docs/scheduler_integration.md`。
+
 ## 项目亮点
 
 - **真实源码集成，而非外部模拟**：在 vLLM 0.35.0 的 `scheduler.py` 中做 4 处最小侵入修改，新增 `jitserve/` 包，通过环境变量开关 FCFS / GMAX，保留原生 KV Cache、Token Budget、Prefix Cache、Chunked Prefill 与 Preemption。
 - **SLO metadata 端到端打通**：利用 OpenAI 兼容的 `vllm_xargs` 字段把请求级 Deadline 传进 EngineCore，并转换为单调时钟 deadline，供 GMAX 在每轮调度中使用。
 - **策略确实在运行**：服务日志中可直接看到每轮 `JITServe GMAX reorder` 记录，队首顺序被真实改变，而不是只在单测中验证。
 - **完整可复现实验链**：Poisson 并发负载生成 → 请求级 token 时间戳 → Goodput/SLO/TTFT/TBT/P95 指标 → FCFS 对照 → 消融入口。
-- **双环境交付**：Windows 工作区保留独立可测试算法包；WSL 源码树保留真实集成与实验脚本；两者通过 `patches/vllm_gmax.patch` 关联。
+- **双仓库交付**：本仓库保留独立可测试算法包、补丁与实验；完整源码集成位于 vLLM fork 的独立分支，二者通过固定 commit 与 `patches/vllm_gmax.patch` 关联。
 
 ## 实验结果摘要
 
