@@ -1,0 +1,11 @@
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+*.log
+
+# WorkBuddy internal data (not part of the project deliverable)
+.workbuddy/
+
+# Large raw request-level traces can be regenerated; keep the small curated ones.
+experiments/results/*.jsonl
