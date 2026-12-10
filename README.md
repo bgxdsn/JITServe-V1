@@ -9,11 +9,9 @@
 项目采用双仓库交付，职责分离：
 
 - **算法与文档仓库（本仓库）**：`bgxdsn/JITServe-V1`。记录算法实现思路、设计差异、实验方案与结果、审计结论、简历写法；同时保留独立可测试的 CPU 侧算法包、可 `git apply` 的源码补丁与实验工具链。
-- **源码集成仓库（vLLM fork）**：`bgxdsn/vllm` 的 `feature/jitserve-v1-integration` 分支。承载完整的 vLLM 源码级改造，基于上游固定 commit `4cc0dd4cb95e7cbe783e2532778520cfda95b914`（v0.35.0）。检出该分支即可得到包含全部集成改动的完整 vLLM，可与上游逐行对比。
+- **源码集成仓库（vLLM fork）**：[`bgxdsn/vllm`](https://github.com/bgxdsn/vllm) 的 [`feature/jitserve-v1-integration`](https://github.com/bgxdsn/vllm/tree/feature/jitserve-v1-integration) 分支。承载完整的 vLLM 源码级改造，基于上游固定 commit `4cc0dd4cb95e7cbe783e2532778520cfda95b914`（v0.35.0）。检出该分支即可得到包含全部集成改动的完整 vLLM，可与上游逐行对比。分支根目录的 `JITSERVE_README.md` 说明了改动点与运行开关。
 
-本仓库的 `patches/vllm_gmax.patch` 与该 fork 分支内容等价，供不检出完整 vLLM 时审阅差异使用。
-
-> 说明：fork 分支的推送依赖仓库写权限；本仓库内容与 fork 分支的对应关系见 `docs/scheduler_integration.md`。
+本仓库的 `patches/vllm_gmax.patch` 与该 fork 分支内容等价，供不检出完整 vLLM 时审阅差异使用。两者的对应关系与接入细节见 `docs/scheduler_integration.md`。
 
 ## 项目亮点
 
