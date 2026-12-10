@@ -54,7 +54,7 @@
 │   ├── metrics.py             Goodput / SLO / 分位数
 │   ├── scheduler_adapter.py   调度钩子模拟与开销记录
 │   └── vllm_bridge.py         vLLM Request ↔ RequestInfo 桥接
-├── tests/                    31 个 unittest（全部通过）
+├── tests/                    34 个 unittest（全部通过）
 ├── scripts/                  自检、Trace、微基准、补丁、实验编排
 ├── experiments/              配置、Trace、结果
 ├── docs/                     架构、算法、源码接入、实验报告
