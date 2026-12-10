@@ -23,27 +23,21 @@
 
 ## 实验结果摘要
 
-**最终结论采用多 seed 配对实验（benchmark v2）**：同一负载参数（λ=2.0、40 请求）、每个 seed 内 FCFS/GMAX 共享同一份 Trace；以 Trace 预定到达时刻为唯一 SLO 起点；服务端排队取真实 per-request `queue_time_ms`；每次运行含完整性校验（40/40 请求成功、三项指标覆盖率 100%）。
+**最终结论采用 4 seed 交替顺序配对实验（benchmark v2）**：同一负载参数（λ=2.0、40 请求、slack=4.0）、每个 seed 内 FCFS/GMAX 共享同一份 Trace；以 Trace 预定到达时刻为唯一 SLO 起点；服务端排队取真实 per-request `queue_time_ms`；按 seed 奇偶交替启动顺序（1/3 先 FCFS，2/4 先 GMAX）以抵消预热顺序偏差；测量前统一预热。8 次运行全部完整性校验通过（40/40 请求、三项指标覆盖率 100%）。
 
-**3 个 seed 配对均值 [min, max]**：
+**4 个 seed 配对均值 [min, max]**：
 
-| 指标 | FCFS | GMAX | 变化 |
-| --- | --- | --- | --- |
-| SLO 达成率 | 0.342 [0.275, 0.425] | **0.533 [0.350, 0.650]** | **+19.2 pp**（3/3 seed 全胜） |
-| Goodput (tokens) | 1472 [1152, 1728] | **2197 [1600, 2624]** | **+49.3%**（3/3 seed 全胜） |
-| 服务端排队 P50 | 1691 ms | **907 ms** | **-46.4%**（3/3 seed 全胜） |
-| 服务端排队 P95 | 6193 ms | 10807 ms | **+74.5%**（3/3 变差） |
-| E2E P95 | 9531 ms | 15233 ms | **+59.8%**（3/3 变差） |
+| 指标 | FCFS | GMAX | 变化 | seed 一致性 |
+| --- | --- | --- | --- | --- |
+| SLO 达成率 | 0.250 [0.100, 0.425] | **0.575 [0.450, 0.675]** | **+32.5 pp** | 4/4 GMAX 更优 |
+| Goodput (tokens) | 1120 [448, 1792] | **2528 [1792, 3648]** | **+125.7%** | 4/4 GMAX 更优 |
+| 服务端排队 P50 | 4528 ms [1293, 9343] | **907 ms [375, 1347]** | **-80.0%** | 4/4 GMAX 更优 |
+| 服务端排队 P95 | 10433 ms [5163, 14668] | 15673 ms [5068, 24231] | **+50.2%** | 3/4 GMAX 更差 |
+| E2E P95 | 13470 ms [9443, 17172] | 21285 ms [10451, 30319] | **+58.0%** | 4/4 GMAX 更差 |
 
-**客观结论**：GMAX 稳定提升 SLO 达成率、Goodput 与**中位数**排队，但**尾延迟显著变差**。这是 Goodput 导向调度的真实权衡：优先满足紧急/短请求，长请求被推迟。收益与代价在 3 个 seed 上方向完全一致，说明不是噪声。
+**客观结论**：GMAX 稳定提升 SLO 达成率、Goodput 与**中位数**排队（4/4 seed 全部更优），但**尾延迟显著变差**（P95 +50%~58%）。这是 Goodput 导向调度的真实权衡：优先满足紧急/短请求，长请求被推迟，分布右尾变长。收益与代价在多个 seed 上方向高度一致，说明是策略属性而非噪声。
 
-可核验数据已全部入库：`experiments/results/multiseed/`（3 份 Trace、6 份逐请求 JSONL、6 份含完整环境元数据的 summary、`summary_multiseed.{md,json}`），以及单 seed 的 `experiments/results/v2/`。数字可逐条复算。
-
-| 单 seed（seed=1, v2） | FCFS | GMAX |
-| --- | --- | --- |
-| SLO 达成率 | 0.400 | 0.700 |
-| Goodput | 1600 | 2880 |
-| 服务端排队 P50 | 1545 ms | 486 ms |
+可核验数据已全部入库：`experiments/results/multiseed/`（4 份 Trace、8 份逐请求 JSONL、8 份含完整环境元数据的 summary、`summary_multiseed.{md,json}`），以及单 seed 的 `experiments/results/v2/`。每份 summary 含两仓库 SHA、GPU、模型指纹、Python/PyTorch/CUDA 版本、`JITSERVE_ENABLED`/`CUTOFF`、`RATE`/`COUNT`/`SLACK`/并发数、Trace 参数与时间戳，单看一份即可复现。
 
 > v1 benchmark（线程池派发、`deadline_slack` 起点、误用"响应头到首 Token"当排队）的 +20.7%/+12.5pp 已作废，不再作为结论；v1 的低负载、多 seed、消融数据仅作趋势参考，`docs/experiment_report.md` 已加醒目废弃标注。
 
@@ -60,7 +54,7 @@
 │   ├── metrics.py             Goodput / SLO / 分位数
 │   ├── scheduler_adapter.py   调度钩子模拟与开销记录
 │   └── vllm_bridge.py         vLLM Request ↔ RequestInfo 桥接
-├── tests/                    19 个 unittest（全部通过）
+├── tests/                    31 个 unittest（全部通过）
 ├── scripts/                  自检、Trace、微基准、补丁、实验编排
 ├── experiments/              配置、Trace、结果
 ├── docs/                     架构、算法、源码接入、实验报告

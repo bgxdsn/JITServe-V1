@@ -1,0 +1,76 @@
+{
+  "output": "/home/jhb/vllm-opt/bench-results/jitserve/multiseed/fcfs_s4.jsonl",
+  "requests": 40,
+  "succeeded": 40,
+  "slo_met": 6,
+  "slo_attainment": 0.15,
+  "goodput_tokens": 512,
+  "total_output_tokens": 6528,
+  "client_scheduling_delay_p95_ms": 1.6846151984282178,
+  "client_wake_jitter_p95_ms": 1.666199650753696,
+  "response_header_to_first_token_p95_ms": 14711.498661700898,
+  "server_queue_time_p50_ms": 9342.555618501137,
+  "server_queue_time_p95_ms": 14667.904095400081,
+  "server_ttft_p95_ms": 54.28629714861017,
+  "server_generation_time_p95_ms": 5466.827140148962,
+  "dispatch_to_headers_p95_ms": 7.384423697658346,
+  "e2e_from_target_p95_ms": 17172.449994350063,
+  "validation": {
+    "requests": 40,
+    "succeeded": 40,
+    "with_output_tokens": 40,
+    "coverage_server_queue_time": 1.0,
+    "coverage_server_ttft": 1.0,
+    "coverage_server_generation_time": 1.0,
+    "ok": true,
+    "problems": []
+  },
+  "environment": {
+    "vllm_git_sha": "ebaa329023d19cc974900d76348f9c05d30fdcd0",
+    "vllm_git_branch": "feature/jitserve-v1-integration",
+    "vllm_source_path": "/home/jhb/vllm-opt/vllm-src",
+    "jitserve_git_sha": "65980a3a8b01026f7028b81db37b1ba29a8d55cc",
+    "jitserve_git_branch": "feature/jitserve-v1-integration",
+    "jitserve_repo_path": "/mnt/c/Users/13694/WorkBuddy/2026-12-09-22-57-47",
+    "model": {
+      "name": "Qwen3-0.6B",
+      "path": "/home/jhb/huggingface/Qwen3-0.6B",
+      "revision": null,
+      "config_dtype": "bfloat16",
+      "fingerprint": "config:660db3b73d78/weights:1503300328",
+      "served_dtype": "half"
+    },
+    "gpu": {
+      "name": "NVIDIA GeForce RTX 5060 Laptop GPU",
+      "memory_mib": 8151,
+      "driver": "616.56"
+    },
+    "versions": {
+      "python": "3.12.16",
+      "torch": "2.14.0+cu132",
+      "cuda": "13.2",
+      "vllm": "0.35.0",
+      "vllm_source": "/home/jhb/vllm-opt/vllm-src/vllm"
+    }
+  },
+  "policy": {
+    "name": "fcfs",
+    "JITSERVE_ENABLED": 0,
+    "JITSERVE_CUTOFF": 0.8
+  },
+  "load": {
+    "rate": 2.0,
+    "count": 40,
+    "deadline_slack": 4.0,
+    "client_concurrency": 64
+  },
+  "run": {
+    "seed": 4,
+    "trace_file": "trace_r2.0_s4.jsonl",
+    "trace_requests": 40,
+    "trace_first_offset": 0.134625218,
+    "trace_last_offset": 17.439879746,
+    "timestamp": "2026-12-10T23:56:05.020072+08:00"
+  },
+  "server_args": "--served-model-name Qwen3-0.6B --host 127.0.0.1 --port 8000 --dtype half --max-model-len 2048 --gpu-memory-utilization 0.75 --max-num-seqs 4 --enforce-eager --enable-per-request-metrics"
+}

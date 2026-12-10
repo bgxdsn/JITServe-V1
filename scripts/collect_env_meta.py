@@ -1,9 +1,15 @@
 #!/usr/bin/env python3
 """Collect environment metadata for reproducible benchmark runs.
 
-Run inside WSL with the venv python.  Emits a single JSON object on stdout:
+Both repository SHAs are mandatory.  When expected SHAs are supplied they are
+verified; a missing or mismatched SHA is a hard error, never a silent null.
 
-    /home/jhb/vllm-opt/.venv/bin/python collect_env_meta.py [--expect-vllm-sha X]
+Run inside WSL with the venv python:
+
+    /home/jhb/vllm-opt/.venv/bin/python collect_env_meta.py \
+        --vllm-repo /home/jhb/vllm-opt/vllm-src \
+        --jitserve-repo /mnt/c/.../JITServe-V1 \
+        --expect-vllm-sha ebaa329 --expect-jitserve-sha 65980a3
 """
 
 from __future__ import annotations
@@ -52,6 +58,46 @@ def gpu_info() -> dict:
         return {"name": None, "memory_mib": None, "driver": None}
 
 
+def model_revision(model_path: str) -> dict:
+    """Best-effort model snapshot metadata.
+
+    ``revision`` is filled only when an explicit revision marker exists; for a
+    plain local directory we derive ``fingerprint`` from config.json content and
+    the primary weight file size, which is stable enough to identify a snapshot.
+    """
+
+    import hashlib
+
+    root = Path(model_path)
+    info: dict = {
+        "path": model_path,
+        "revision": None,
+        "config_dtype": None,
+        "fingerprint": None,
+    }
+    try:
+        config_bytes = (root / "config.json").read_bytes()
+        config = json.loads(config_bytes)
+        info["config_dtype"] = config.get("torch_dtype") or config.get("dtype")
+        config_hash = hashlib.sha256(config_bytes).hexdigest()[:12]
+        weight_bytes = 0
+        for weight in sorted(root.glob("*.safetensors")) + sorted(root.glob("*.bin")):
+            weight_bytes += weight.stat().st_size
+        info["fingerprint"] = f"config:{config_hash}/weights:{weight_bytes}"
+    except Exception:  # noqa: BLE001
+        pass
+
+    if root.name.startswith("models--"):
+        info["revision"] = root.name.split("--")[-1]
+    rev_file = root / "REVISION"
+    if rev_file.exists():
+        try:
+            info["revision"] = rev_file.read_text(encoding="utf-8").strip()
+        except Exception:  # noqa: BLE001
+            pass
+    return info
+
+
 def versions() -> dict:
     info = {"python": sys.version.split()[0]}
     try:
@@ -71,37 +117,56 @@ def versions() -> dict:
     return info
 
 
+def require_sha(label: str, sha: str | None, expected: str, repo: Path) -> str:
+    """Return the verified SHA or exit non-zero.  Never allow a silent null."""
+
+    if sha is None:
+        print(
+            f"ERROR: cannot resolve {label} git SHA from {repo}; "
+            "point --*-repo at an actual git worktree",
+            file=sys.stderr,
+        )
+        raise SystemExit(2)
+    if not sha.startswith(expected):
+        print(
+            f"ERROR: {label} SHA mismatch: expected {expected}, found {sha}",
+            file=sys.stderr,
+        )
+        raise SystemExit(2)
+    return sha
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--vllm-repo", default=str(Path.home() / "vllm-opt/vllm-src"))
-    parser.add_argument("--jitserve-repo", default=str(Path.home() / "vllm-opt"))
-    parser.add_argument("--expect-vllm-sha", default=None)
+    parser.add_argument("--jitserve-repo", required=True)
+    parser.add_argument("--expect-vllm-sha", required=True)
+    parser.add_argument("--expect-jitserve-sha", required=True)
+    parser.add_argument("--model-path", default="/home/jhb/huggingface/Qwen3-0.6B")
+    parser.add_argument("--model-name", default="Qwen3-0.6B")
+    parser.add_argument("--served-dtype", default="half")
     args = parser.parse_args()
 
     vllm_repo = Path(args.vllm_repo)
-    sha = git_sha(vllm_repo)
+    jitserve_repo = Path(args.jitserve_repo)
 
-    if args.expect_vllm_sha:
-        if sha is None:
-            print(f"ERROR: cannot read git SHA from {vllm_repo}", file=sys.stderr)
-            raise SystemExit(2)
-        if not sha.startswith(args.expect_vllm_sha):
-            print(
-                f"ERROR: vLLM fork SHA mismatch: expected {args.expect_vllm_sha}, "
-                f"found {sha} ({git_branch(vllm_repo)})",
-                file=sys.stderr,
-            )
-            raise SystemExit(2)
-
-    jitserve_sha = git_sha(Path(args.jitserve_repo)) or os.environ.get(
-        "JITSERVE_GIT_SHA"
+    vllm_sha = require_sha("vLLM", git_sha(vllm_repo), args.expect_vllm_sha, vllm_repo)
+    jitserve_sha = require_sha(
+        "JITServe-V1", git_sha(jitserve_repo), args.expect_jitserve_sha, jitserve_repo
     )
 
     meta = {
-        "vllm_git_sha": sha,
+        "vllm_git_sha": vllm_sha,
         "vllm_git_branch": git_branch(vllm_repo),
         "vllm_source_path": str(vllm_repo),
         "jitserve_git_sha": jitserve_sha,
+        "jitserve_git_branch": git_branch(jitserve_repo),
+        "jitserve_repo_path": str(jitserve_repo),
+        "model": {
+            "name": args.model_name,
+            **model_revision(args.model_path),
+            "served_dtype": args.served_dtype,
+        },
         "gpu": gpu_info(),
         "versions": versions(),
     }

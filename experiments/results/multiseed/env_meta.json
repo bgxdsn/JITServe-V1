@@ -2,7 +2,17 @@
   "vllm_git_sha": "ebaa329023d19cc974900d76348f9c05d30fdcd0",
   "vllm_git_branch": "feature/jitserve-v1-integration",
   "vllm_source_path": "/home/jhb/vllm-opt/vllm-src",
-  "jitserve_git_sha": null,
+  "jitserve_git_sha": "65980a3a8b01026f7028b81db37b1ba29a8d55cc",
+  "jitserve_git_branch": "feature/jitserve-v1-integration",
+  "jitserve_repo_path": "/mnt/c/Users/13694/WorkBuddy/2026-12-09-22-57-47",
+  "model": {
+    "name": "Qwen3-0.6B",
+    "path": "/home/jhb/huggingface/Qwen3-0.6B",
+    "revision": null,
+    "config_dtype": "bfloat16",
+    "fingerprint": "config:660db3b73d78/weights:1503300328",
+    "served_dtype": "half"
+  },
   "gpu": {
     "name": "NVIDIA GeForce RTX 5060 Laptop GPU",
     "memory_mib": 8151,

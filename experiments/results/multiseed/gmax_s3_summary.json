@@ -2,19 +2,19 @@
   "output": "/home/jhb/vllm-opt/bench-results/jitserve/multiseed/gmax_s3.jsonl",
   "requests": 40,
   "succeeded": 40,
-  "slo_met": 24,
-  "slo_attainment": 0.6,
-  "goodput_tokens": 2368,
+  "slo_met": 22,
+  "slo_attainment": 0.55,
+  "goodput_tokens": 2176,
   "total_output_tokens": 5312,
-  "client_scheduling_delay_p95_ms": 2.1802948494041625,
-  "client_wake_jitter_p95_ms": 2.1567687997048774,
-  "response_header_to_first_token_p95_ms": 10375.193462799505,
-  "server_queue_time_p50_ms": 1121.6962600001352,
-  "server_queue_time_p95_ms": 10315.244974750383,
-  "server_ttft_p95_ms": 71.75366649953502,
-  "server_generation_time_p95_ms": 5730.499997299375,
-  "dispatch_to_headers_p95_ms": 5.153514650282883,
-  "e2e_from_target_p95_ms": 15279.133933550384,
+  "client_scheduling_delay_p95_ms": 1.9113121505142767,
+  "client_wake_jitter_p95_ms": 1.8888291494477012,
+  "response_header_to_first_token_p95_ms": 24287.7557480996,
+  "server_queue_time_p50_ms": 1346.4964554996186,
+  "server_queue_time_p95_ms": 24230.998186000208,
+  "server_ttft_p95_ms": 73.90175540067503,
+  "server_generation_time_p95_ms": 6520.6901422993715,
+  "dispatch_to_headers_p95_ms": 4.331765300230465,
+  "e2e_from_target_p95_ms": 30319.875333800155,
   "validation": {
     "requests": 40,
     "succeeded": 40,
@@ -29,7 +29,17 @@
     "vllm_git_sha": "ebaa329023d19cc974900d76348f9c05d30fdcd0",
     "vllm_git_branch": "feature/jitserve-v1-integration",
     "vllm_source_path": "/home/jhb/vllm-opt/vllm-src",
-    "jitserve_git_sha": null,
+    "jitserve_git_sha": "65980a3a8b01026f7028b81db37b1ba29a8d55cc",
+    "jitserve_git_branch": "feature/jitserve-v1-integration",
+    "jitserve_repo_path": "/mnt/c/Users/13694/WorkBuddy/2026-12-09-22-57-47",
+    "model": {
+      "name": "Qwen3-0.6B",
+      "path": "/home/jhb/huggingface/Qwen3-0.6B",
+      "revision": null,
+      "config_dtype": "bfloat16",
+      "fingerprint": "config:660db3b73d78/weights:1503300328",
+      "served_dtype": "half"
+    },
     "gpu": {
       "name": "NVIDIA GeForce RTX 5060 Laptop GPU",
       "memory_mib": 8151,
@@ -43,13 +53,24 @@
       "vllm_source": "/home/jhb/vllm-opt/vllm-src/vllm"
     }
   },
+  "policy": {
+    "name": "gmax",
+    "JITSERVE_ENABLED": 1,
+    "JITSERVE_CUTOFF": 0.8
+  },
+  "load": {
+    "rate": 2.0,
+    "count": 40,
+    "deadline_slack": 4.0,
+    "client_concurrency": 64
+  },
   "run": {
     "seed": 3,
     "trace_file": "trace_r2.0_s3.jsonl",
     "trace_requests": 40,
     "trace_first_offset": 0.135881152,
     "trace_last_offset": 18.276942048,
-    "timestamp": "2026-12-10T23:26:21.330573+08:00"
+    "timestamp": "2026-12-10T23:53:33.982116+08:00"
   },
-  "server_args": "--dtype half --max-model-len 2048 --gpu-memory-utilization 0.75 --max-num-seqs 4 --enforce-eager --enable-per-request-metrics"
+  "server_args": "--served-model-name Qwen3-0.6B --host 127.0.0.1 --port 8000 --dtype half --max-model-len 2048 --gpu-memory-utilization 0.75 --max-num-seqs 4 --enforce-eager --enable-per-request-metrics"
 }

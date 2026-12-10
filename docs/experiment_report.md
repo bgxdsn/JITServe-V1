@@ -31,27 +31,28 @@
 
 > 口径说明：`e2e_from_target_ms` 以 Trace 预定到达为起点，包含客户端唤醒抖动（P95 约 2ms）、传输、服务端排队、推理；`server_queue_time_ms` 为 vLLM 调度器真实排队时长。
 
-### 0.2 多 seed 配对实验（收敛验收）
+### 0.2 多 seed 交替顺序配对实验（收敛验收）
 
-为避免单次实验的偶然性，用 `scripts/run_multiseed_pair_wsl.sh` 对 seed 1/2/3 各生成独立 Trace（λ=2.0、40 请求、slack=4.0），每个 seed 内 FCFS/GMAX **共享同一 Trace** 配对运行。每次运行的完整性校验均为 40/40 请求成功、`server_queue_time` / `server_time_to_first_token` / `server_generation_time` 覆盖率 100%。
+为避免单次实验偶然性与"固定先跑某策略"的预热偏差，用 `scripts/run_multiseed_pair_wsl.sh` 对 seed 1–4 各生成独立 Trace（λ=2.0、40 请求、slack=4.0），每个 seed 内 FCFS/GMAX **共享同一 Trace** 配对；按 seed 奇偶**交替启动顺序**（seed1/3 先 FCFS，seed2/4 先 GMAX），测量前统一预热 4 次。8 次运行全部完整性校验通过（40/40 请求成功，三项服务端指标覆盖率 100%）。
 
 **均值 [min, max]**：
 
 | 指标 | FCFS | GMAX | 变化 | seed 一致性 |
 | --- | --- | --- | --- | --- |
-| SLO 达成率 | 0.342 [0.275, 0.425] | **0.533 [0.350, 0.650]** | **+19.2 pp** | 3/3 GMAX 更优 |
-| Goodput (tokens) | 1472 [1152, 1728] | **2197 [1600, 2624]** | **+49.3%** | 3/3 GMAX 更优 |
-| 服务端排队 P50 | 1691 ms | **907 ms** | **-46.4%** | 3/3 GMAX 更优 |
-| 服务端排队 P95 | 6193 ms | 10807 ms | **+74.5%** | 3/3 GMAX 更差 |
-| E2E P95 | 9531 ms | 15233 ms | **+59.8%** | 3/3 GMAX 更差 |
+| SLO 达成率 | 0.250 [0.100, 0.425] | **0.575 [0.450, 0.675]** | **+32.5 pp** | 4/4 GMAX 更优 |
+| Goodput (tokens) | 1120 [448, 1792] | **2528 [1792, 3648]** | **+125.7%** | 4/4 GMAX 更优 |
+| 服务端排队 P50 | 4528 ms | **907 ms** | **-80.0%** | 4/4 GMAX 更优 |
+| 服务端排队 P95 | 10433 ms | 15673 ms | **+50.2%** | 3/4 GMAX 更差 |
+| E2E P95 | 13470 ms | 21285 ms | **+58.0%** | 4/4 GMAX 更差 |
 
-**结论**：收益与代价在 3 个 seed 上方向完全一致——GMAX 稳定提升 SLO 达成率、Goodput 和中位数排队时间，同时稳定恶化尾延迟。这说明：
+**结论**：收益与代价方向在多 seed 上高度一致——GMAX 稳定提升 SLO 达成率、Goodput 和中位数排队时间，同时稳定恶化尾延迟。这说明：
 
-1. GMAX 的 Goodput 收益不是单次实验的偶然，而是可复现的策略效果；
-2. 尾延迟代价同样是策略的固有属性，来自"优先服务紧急/短请求导致长请求排队"；
+1. GMAX 的 Goodput 收益不是单次实验的偶然，而是可复现的策略效果（4/4 seed 同向）；
+2. 尾延迟代价同样是策略固有属性，来自"优先服务紧急/短请求导致长请求排队"；
 3. 中位数改善而尾延迟恶化，本质是分布形状变化，符合 Goodput 最大化目标（论文同样以 goodput 而非 p95 为优化目标）。
+4. 个别 seed（如 seed=3 的 GMAX Queue P95 达 24.2s）波动明显，说明单 seed 结论不可靠，需多 seed 统计才能下判断。
 
-环境元数据（两仓库 SHA、GPU、模型、dtype、Python/PyTorch/CUDA 版本、启动参数、Trace 参数、时间戳）记录在每份 `*_summary.json` 的 `environment` / `run` / `server_args` 字段中。
+环境元数据（两仓库 SHA 非 null、GPU、模型指纹、Python/PyTorch/CUDA、`JITSERVE_ENABLED`/`CUTOFF`、`RATE`/`COUNT`/`SLACK`/并发、Trace 参数、时间戳）记录在每份 `*_summary.json` 的 `environment` / `policy` / `load` / `run` / `server_args` 字段。
 
 ## 1. 实验目标
 
@@ -59,17 +60,38 @@
 
 ## 2. 实验环境
 
+### 2.1 当前 v2 环境（第 0 节数据来源）
+
+| 项目 | 配置 |
+| --- | --- |
+| GPU | NVIDIA GeForce RTX 5060 Laptop（8151 MiB），驱动 616.56 |
+| 模型 | Qwen3-0.6B（config `bfloat16`，服务端 `--dtype half`） |
+| vLLM | 0.35.0，源码来自 fork 分支 `feature/jitserve-v1-integration` @ `ebaa329` |
+| JITServe-V1 | `feature/jitserve-v1-integration` @ 采集时 commit（见各 summary 的 `environment.jitserve_git_sha`） |
+| Python / PyTorch / CUDA | **3.12.16** / 2.14.0+cu132 / 13.2（WSL Ubuntu-22.04） |
+| 最大并发序列 | 4 |
+| max_model_len | 2048 |
+| Prefill / Prefix Cache | Chunked Prefill 开启 / Prefix Cache 开启 |
+| 执行模式 | `--enforce-eager` |
+| 逐请求指标 | `--enable-per-request-metrics`（提供 `queue_time_ms` 等真实服务端指标） |
+
+> 每份 v2 summary 的 `environment` 字段完整记录两仓库 SHA、GPU、模型指纹、版本与服务端参数；`load`/`policy`/`run` 记录负载、策略开关与时间戳，单看一份 summary 即可复现。
+
+### 2.2 历史 v1 环境（第 5 节及以后，已废弃）
+
 | 项目 | 配置 |
 | --- | --- |
 | GPU | RTX 5060 Laptop 8GB |
 | 模型 | Qwen3-0.6B（FP16） |
 | vLLM | 0.35.0（commit `4cc0dd4`） |
-| Python / PyTorch | 3.10.12 / 2.14.0+cu132（WSL Ubuntu-22.04） |
+| Python / PyTorch | **3.10.12** / 2.14.0+cu132（当时环境） |
 | 最大并发序列 | 4 |
 | max_model_len | 2048 |
 | Prefill | Chunked Prefill 开启 |
 | Prefix Cache | 开启 |
 | 执行模式 | `--enforce-eager`（规避该环境冷启动的 CUDA Graph 捕获卡顿） |
+
+> **Python 版本说明**：v1 历史实验使用 Python 3.10.12；当前 v2 环境已升级为 Python 3.12.16。两者数字不可混用，v1 结论已全部废弃（见第 5 节标注）。
 
 ## 3. 负载与指标
 
