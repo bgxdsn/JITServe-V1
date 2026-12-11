@@ -35,7 +35,7 @@
 | 服务端排队 P95 | 12122 ms [8600, 19223] | 16420 ms [13290, 25073] | **+35.5%** | 4/4 GMAX 更差 |
 | E2E P95 | 15348 ms [11561, 22228] | 21756 ms [17252, 30918] | **+41.7%** | 4/4 GMAX 更差 |
 
-**客观结论**：GMAX 稳定提升 SLO 达成率、Goodput 与**中位数**排队（4/4 seed 全部更优），但**尾延迟显著变差**（P95 +35%~42%）。这是 Goodput 导向调度的真实权衡：优先满足紧急/短请求，长请求被推迟，分布右尾变长。收益与代价在 4 个 seed 上方向完全一致，说明是策略属性而非噪声。
+**结论**：在当前硬件、模型和负载配置下，四个 seed 的收益与尾延迟代价方向一致，显示出较强的实验重复性；但样本规模尚不足以证明统计显著性或推断其他负载下的表现。
 
 可核验数据已全部入库：`experiments/results/multiseed/`（4 份 Trace、8 份逐请求 JSONL、8 份含完整环境元数据的 summary、`summary_multiseed.{md,json}`），以及单 seed 的 `experiments/results/v2/`。每份 summary 含两仓库 SHA、GPU、模型指纹、Python/PyTorch/CUDA 版本、`JITSERVE_ENABLED`/`CUTOFF`、`RATE`/`COUNT`/`SLACK`/并发数、Trace 参数与时间戳，单看一份即可复现。
 
@@ -54,7 +54,7 @@
 │   ├── metrics.py             Goodput / SLO / 分位数
 │   ├── scheduler_adapter.py   调度钩子模拟与开销记录
 │   └── vllm_bridge.py         vLLM Request ↔ RequestInfo 桥接
-├── tests/                    34 个 unittest（全部通过）
+├── tests/                    40 个 unittest（全部通过）
 ├── scripts/                  自检、Trace、微基准、补丁、实验编排
 ├── experiments/              配置、Trace、结果
 ├── docs/                     架构、算法、源码接入、实验报告
@@ -83,30 +83,40 @@ python scripts/run_benchmark.py
 
 ```bash
 wsl -d Ubuntu-22.04 -- bash -lc \
-  "/home/jhb/vllm-opt/.venv/bin/python /home/jhb/vllm-opt/scripts/check_vllm_bridge_wsl.py"
+  'JITSERVE_REPO=/mnt/c/path/to/JITServe-V1; \
+   /home/jhb/vllm-opt/.venv/bin/python "$JITSERVE_REPO/scripts/check_vllm_bridge_wsl.py"'
 # 预期：VLLM_BRIDGE_INTEGRATION_OK / INTERLEAVED_POSITION_OK / TRACKER_HOOK_LIMITATION_DOCUMENTED
 ```
 
 ### 3. 运行 FCFS / GMAX 对照实验（默认入口，benchmark v2）
 
 ```bash
-wsl -d Ubuntu-22.04 -- bash -lc \
-  "bash /home/jhb/vllm-opt/scripts/rerun_with_v2_wsl.sh"
+wsl -d Ubuntu-22.04 -- bash -lc '
+  export JITSERVE_REPO=/mnt/c/path/to/JITServe-V1
+  export VLLM_REPO=/home/jhb/vllm-opt/vllm-src
+  bash "$JITSERVE_REPO/scripts/rerun_with_v2_wsl.sh"
+'
 ```
 
 该脚本以 **同一份预生成 Trace** 依次启动 FCFS / GMAX，用 trace-driven 异步客户端在目标到达时刻精确派发请求，输出 `bench-results/jitserve/v2/{trace,fcfs_v2,gmax_v2}.jsonl`。
 
 ### 4. 多 seed 配对实验（收敛验收，推荐用于结论）
 
-脚本在 `set -u` 下运行，**三个环境变量都必须提供**，缺一个会直接报错退出：
+脚本在 `set -u` 下运行，`JITSERVE_REPO` / `VLLM_REPO` / `EXPECT_JITSERVE_SHA` / `EXPECT_VLLM_SHA` 都必须在 **WSL 的 bash 会话内显式 export**（ Windows 侧设置的环境变量不会带进 `bash -lc`），缺一个会直接报错退出：
 
 ```bash
-JITSERVE_REPO=/path/to/JITServe-V1 \
-EXPECT_JITSERVE_SHA=<JITServe-V1 当前提交> \
-EXPECT_VLLM_SHA=<vllm fork 当前提交> \
-  wsl -d Ubuntu-22.04 -- bash -lc \
-  "bash /path/to/JITServe-V1/scripts/run_multiseed_pair_wsl.sh"
+wsl -d Ubuntu-22.04 -- bash -lc '
+  export JITSERVE_REPO=/mnt/c/path/to/JITServe-V1
+  export VLLM_REPO=/home/jhb/vllm-opt/vllm-src
+  export EXPECT_JITSERVE_SHA=3bc5d8df65c912abc0e3e536895b75cee3ce008f
+  export EXPECT_VLLM_SHA=ebaa329023d19cc974900d76348f9c05d30fdcd0
+  bash "$JITSERVE_REPO/scripts/run_multiseed_pair_wsl.sh"
+'
 ```
+
+> 用**单引号**包裹 `bash -lc` 的整个命令体，确保 `$JITSERVE_REPO` 在 WSL 内（export 之后）才展开；若用双引号，外层 shell 可能提前把它展开为空。
+
+`EXPECT_JITSERVE_SHA` 需换为你实际 checkout 的 JITServe-V1 commit（可用 `git -C "$JITSERVE_REPO" rev-parse HEAD` 获取）；两个仓库的工作树必须 CLEAN，否则脚本在环境校验阶段即退出。
 
 对 **seed 1/2/3/4** 各生成一份独立 Trace，每个 seed 跑 FCFS 与 GMAX 配对，输出到 `bench-results/jitserve/multiseed/`。脚本会：
 
@@ -122,7 +132,7 @@ EXPECT_VLLM_SHA=<vllm fork 当前提交> \
 
 > **v1 历史脚本**：`run_experiments_wsl.sh` / `run_repeats_wsl.sh` / `run_ablation_wsl.sh` 调用旧的 `slo_bench_client.py`（线程池派发，存在计时缺陷），仅保留作历史对照，**不作为性能结论依据**。
 
-旧版对照与消融（v1，仅历史参考）：
+旧版对照与消融（v1，仅历史参考；这些脚本不在本仓库中，路径仅为历史记录）：
 
 ```bash
 wsl -d Ubuntu-22.04 -- bash -lc "bash /home/jhb/vllm-opt/scripts/run_repeats_wsl.sh fcfs"

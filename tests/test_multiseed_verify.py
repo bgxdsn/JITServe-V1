@@ -11,15 +11,33 @@ ENV_OK = {
     "jitserve_git_sha": "8d22d17",
     "vllm_dirty": False,
     "jitserve_dirty": False,
+    "model": {"fingerprint": "config:abc/weights:123"},
 }
 
+LOAD_OK = {"rate": 2.0, "count": 40, "deadline_slack": 4.0}
+SERVER_ARGS_OK = "--dtype half --max-model-len 2048"
 
-def summary(seed: int, validation_ok: bool = True, env: dict | None = None) -> dict:
+
+def summary(
+    seed: int,
+    validation_ok: bool = True,
+    env: dict | None = None,
+    load: dict | None = None,
+    server_args: str | None = None,
+    trace_file: str | None = None,
+    trace_requests: int | None = None,
+) -> dict:
     return {
         "_path": f"x_s{seed}_summary.json",
-        "run": {"seed": seed},
+        "run": {
+            "seed": seed,
+            "trace_file": trace_file or f"trace_s{seed}.jsonl",
+            "trace_requests": 40 if trace_requests is None else trace_requests,
+        },
         "validation": {"ok": validation_ok, "problems": [] if validation_ok else ["bad"]},
         "environment": dict(env or ENV_OK),
+        "load": dict(load or LOAD_OK),
+        "server_args": server_args if server_args is not None else SERVER_ARGS_OK,
     }
 
 
@@ -65,6 +83,43 @@ class MultiSeedVerifyTest(unittest.TestCase):
     def test_empty_group_rejected(self):
         with self.assertRaises(SystemExit):
             verify({}, {1: summary(1)})
+
+    def test_model_fingerprint_mismatch_rejected(self):
+        other = summary(1, env={**ENV_OK, "model": {"fingerprint": "config:DEF"}})
+        with self.assertRaises(SystemExit) as ctx:
+            verify({1: summary(1)}, {1: other})
+        self.assertIn("model.fingerprint differs", str(ctx.exception))
+
+    def test_load_mismatch_rejected(self):
+        other = summary(1, load={**LOAD_OK, "rate": 1.0})
+        with self.assertRaises(SystemExit) as ctx:
+            verify({1: summary(1)}, {1: other})
+        self.assertIn("paired load differs", str(ctx.exception))
+
+    def test_server_args_mismatch_rejected(self):
+        other = summary(1, server_args="--dtype float")
+        with self.assertRaises(SystemExit) as ctx:
+            verify({1: summary(1)}, {1: other})
+        self.assertIn("server_args differs", str(ctx.exception))
+
+    def test_trace_file_mismatch_rejected(self):
+        other = summary(1, trace_file="other_trace.jsonl")
+        with self.assertRaises(SystemExit) as ctx:
+            verify({1: summary(1)}, {1: other})
+        self.assertIn("run.trace_file differs", str(ctx.exception))
+
+    def test_trace_requests_mismatch_rejected(self):
+        other = summary(1, trace_requests=20)
+        with self.assertRaises(SystemExit) as ctx:
+            verify({1: summary(1)}, {1: other})
+        self.assertIn("run.trace_requests differs", str(ctx.exception))
+
+    def test_missing_paired_field_rejected(self):
+        bad = summary(1)
+        del bad["server_args"]
+        with self.assertRaises(SystemExit) as ctx:
+            verify({1: summary(1)}, {1: bad})
+        self.assertIn("missing server_args", str(ctx.exception))
 
 
 if __name__ == "__main__":

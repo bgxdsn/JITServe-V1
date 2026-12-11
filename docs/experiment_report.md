@@ -47,12 +47,7 @@
 | 服务端排队 P95 | 12122 ms | 16420 ms | **+35.5%** | 4/4 GMAX 更差 |
 | E2E P95 | 15348 ms | 21756 ms | **+41.7%** | 4/4 GMAX 更差 |
 
-**结论**：收益与代价方向在 4 个 seed 上完全一致——GMAX 稳定提升 SLO 达成率、Goodput 和中位数排队时间，同时稳定恶化尾延迟。这说明：
-
-1. GMAX 的 Goodput 收益不是单次实验的偶然，而是可复现的策略效果（4/4 seed 同向）；
-2. 尾延迟代价同样是策略固有属性，来自"优先服务紧急/短请求导致长请求排队"；
-3. 中位数改善而尾延迟恶化，本质是分布形状变化，符合 Goodput 最大化目标（论文同样以 goodput 而非 p95 为优化目标）；
-4. 单个 seed 的绝对值波动很大（如 seed4 FCFS SLO 仅 0.10、GMAX 0.35），说明单 seed 结论不可靠，需多 seed 统计才能下判断。
+**结论**：在当前硬件、模型和负载配置下，四个 seed 的收益与尾延迟代价方向一致，显示出较强的实验重复性；但样本规模尚不足以证明统计显著性或推断其他负载下的表现。
 
 环境元数据（两仓库 SHA 与 dirty 标志、GPU、模型指纹、Python/PyTorch/CUDA、`JITSERVE_ENABLED`/`CUTOFF`、`RATE`/`COUNT`/`SLACK`/并发/`warmup_requests`、Trace 参数、时间戳）记录在每份 `*_summary.json` 的 `environment` / `policy` / `load` / `run` / `server_args` 字段。
 

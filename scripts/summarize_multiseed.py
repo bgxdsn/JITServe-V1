@@ -34,6 +34,28 @@ def load_summaries(directory: Path, policy: str) -> dict[int, dict]:
     return result
 
 
+def _get_path(data: dict, dotted: str):
+    """Read a nested field; raise KeyError when any segment is missing."""
+
+    value = data
+    for key in dotted.split("."):
+        if not isinstance(value, dict) or key not in value:
+            raise KeyError(dotted)
+        value = value[key]
+    return value
+
+
+# Fields that must be identical for the two policies of the *same* seed.
+# A difference means the pair did not run the same model / load / trace.
+PAIRED_FIELDS = (
+    "environment.model.fingerprint",
+    "load",
+    "server_args",
+    "run.trace_file",
+    "run.trace_requests",
+)
+
+
 def verify(fcfs: dict[int, dict], gmax: dict[int, dict]) -> None:
     """Refuse to aggregate unless the paired data is trustworthy."""
 
@@ -64,6 +86,26 @@ def verify(fcfs: dict[int, dict], gmax: dict[int, dict]) -> None:
                 problems.append(f"{name}: vllm_dirty is not false")
             if env.get("jitserve_dirty") is not False:
                 problems.append(f"{name}: jitserve_dirty is not false")
+
+    # Per-seed pairing must be exact: same model, load, server args and trace.
+    # Seed sets already checked above; iterate the intersection only.
+    for seed in sorted(set(fcfs) & set(gmax)):
+        for field in PAIRED_FIELDS:
+            try:
+                f_value = _get_path(fcfs[seed], field)
+            except KeyError:
+                problems.append(f"seed {seed} fcfs: missing {field}")
+                continue
+            try:
+                g_value = _get_path(gmax[seed], field)
+            except KeyError:
+                problems.append(f"seed {seed} gmax: missing {field}")
+                continue
+            if f_value != g_value:
+                problems.append(
+                    f"seed {seed}: paired {field} differs: "
+                    f"fcfs={f_value!r} vs gmax={g_value!r}"
+                )
 
     # All summaries must come from the same pair of commits.
     shas = {

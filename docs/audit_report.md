@@ -110,7 +110,7 @@
 | P0 环境准备、源码开发 | 完成 | 无 |
 | P1 Scheduler 调用链分析 | 完成 | 产出为 `docs/scheduler_integration.md`，含修改点与队列语义 |
 | P2 原生 FCFS Baseline | 完成 | 无 |
-| P3 JITServe 模块 + 9 项单测 | 完成并扩展 | 34 项单测通过 |
+| P3 JITServe 模块 + 9 项单测 | 完成并扩展 | 40 项单测通过 |
 | P4 接入 vLLM V1 | 完成 | 最小侵入，保留了原生资源管理 |
 | P5 正确性与稳定性测试 | 部分 | 完成了单请求/多请求/空队列/桥接测试；**未做**长 prompt chunked prefill、prefix cache 命中、KV 紧张抢占、请求取消的专项测试 |
 | P6 Preemption 扩展 | 未做 | 报告标注为进阶阶段，符合约定 |
@@ -173,7 +173,7 @@
 
 - 在 RTX 5060 8GB + Qwen3-0.6B 上，使用严格计时的 trace-driven benchmark（v2：两策略共享同一 Poisson Trace、以 Trace 预定到达为唯一 SLO 起点、服务端排队取真实 per-request `queue_time_ms`、4 seed 交替启动顺序配对、统一预热并要求全部成功、数据采于干净 commit `adcbea5`）：GMAX 相比原生 FCFS，SLO 达成率 0.200 → 0.463（**+26.2 个百分点**，4/4 seed 更优），Goodput 800 → 1856 tokens（**+132.0%**，4/4 seed 更优），服务端排队 P50 5203 → 1078 ms（**-79.3%**，4/4 seed 更优）；同时服务端排队 P95 与 E2E P95 变差（+35.5% / +41.7%），如实呈现 Goodput 导向调度的尾延迟代价。
 - 客户端调度延迟 P95 约 2 ms（与 P95 抖动同量级），证明请求在 Trace 目标时刻精确发出、无线程池排队；单轮 GMAX 调度计算开销约 0.1 ms 量级。
-- 交付可 `git apply` 的 1087 行源码补丁、34 项单元测试、多张实验图表与完整实验报告。
+- 交付可 `git apply` 的 1087 行源码补丁、40 项单元测试、多张实验图表与完整实验报告。
 
 ### 面试亮点（准备好被问的点）
 
