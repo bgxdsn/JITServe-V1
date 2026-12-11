@@ -94,9 +94,13 @@ wsl -d Ubuntu-22.04 -- bash -lc \
 wsl -d Ubuntu-22.04 -- bash -lc '
   export JITSERVE_REPO=/mnt/c/path/to/JITServe-V1
   export VLLM_REPO=/home/jhb/vllm-opt/vllm-src
+  export EXPECT_JITSERVE_SHA=<填入你实际 checkout 的 JITServe-V1 commit SHA>
+  export EXPECT_VLLM_SHA=<填入你实际 checkout 的 vLLM fork commit SHA>
   bash "$JITSERVE_REPO/scripts/rerun_with_v2_wsl.sh"
 '
 ```
+
+单 seed 入口同样强制要求四个环境变量且两个工作树 CLEAN；脚本内部所有工具均从 `$JITSERVE_REPO/scripts/` 读取，与多 seed 入口使用同一份已提交代码。
 
 该脚本以 **同一份预生成 Trace** 依次启动 FCFS / GMAX，用 trace-driven 异步客户端在目标到达时刻精确派发请求，输出 `bench-results/jitserve/v2/{trace,fcfs_v2,gmax_v2}.jsonl`。
 
