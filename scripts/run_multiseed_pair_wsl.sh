@@ -118,7 +118,7 @@ run_one() {
   "$PY" - "$summary" "$RESULTS/env_meta.json" "$seed" "$trace" \
         "$name" "$enabled" "$CUTOFF" "$RATE" "$COUNT" "$SLACK" \
         "$CONCURRENCY" "$SERVER_ARGS" "$WARMUP" <<'PYEOF'
-import json, sys, datetime, pathlib
+import json, sys, datetime, hashlib, pathlib
 (summary_path, env_path, seed, trace, policy, enabled, cutoff,
  rate, count, slack, concurrency, server_args, warmup) = sys.argv[1:14]
 summary = json.loads(pathlib.Path(summary_path).read_text())
@@ -138,9 +138,13 @@ summary["load"] = {
     "client_concurrency": int(concurrency),
     "warmup_requests": int(warmup),
 }
+# Record the trace digest so a later aggregation can verify that both
+# policies consumed byte-identical input without needing the trace on disk.
+trace_sha256 = hashlib.sha256(trace_path.read_bytes()).hexdigest()
 summary["run"] = {
     "seed": int(seed),
     "trace_file": trace_path.name,
+    "trace_sha256": trace_sha256,
     "trace_requests": len(trace_rows),
     "trace_first_offset": trace_rows[0]["target_arrival_offset"] if trace_rows else None,
     "trace_last_offset": trace_rows[-1]["target_arrival_offset"] if trace_rows else None,

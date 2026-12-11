@@ -9,7 +9,12 @@ Run inside WSL with the venv python:
     /home/jhb/vllm-opt/.venv/bin/python collect_env_meta.py \
         --vllm-repo /home/jhb/vllm-opt/vllm-src \
         --jitserve-repo /mnt/c/.../JITServe-V1 \
-        --expect-vllm-sha ebaa329 --expect-jitserve-sha 65980a3
+        --expect-vllm-sha <vLLM fork commit SHA> \
+        --expect-jitserve-sha <JITServe-V1 commit SHA>
+
+Both expected SHAs are mandatory placeholders above: replace them with the
+actual HEAD of each checkout (e.g. `git -C <repo> rev-parse HEAD`).  Never copy
+a historical SHA from a document; the prefix check will reject it.
 """
 
 from __future__ import annotations

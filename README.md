@@ -54,7 +54,7 @@
 │   ├── metrics.py             Goodput / SLO / 分位数
 │   ├── scheduler_adapter.py   调度钩子模拟与开销记录
 │   └── vllm_bridge.py         vLLM Request ↔ RequestInfo 桥接
-├── tests/                    40 个 unittest（全部通过）
+├── tests/                    49 个 unittest（全部通过）
 ├── scripts/                  自检、Trace、微基准、补丁、实验编排
 ├── experiments/              配置、Trace、结果
 ├── docs/                     架构、算法、源码接入、实验报告
@@ -108,7 +108,7 @@ wsl -d Ubuntu-22.04 -- bash -lc '
 wsl -d Ubuntu-22.04 -- bash -lc '
   export JITSERVE_REPO=/mnt/c/path/to/JITServe-V1
   export VLLM_REPO=/home/jhb/vllm-opt/vllm-src
-  export EXPECT_JITSERVE_SHA=3bc5d8df65c912abc0e3e536895b75cee3ce008f
+  export EXPECT_JITSERVE_SHA=<填入你实际 checkout 的 JITServe-V1 commit SHA>
   export EXPECT_VLLM_SHA=ebaa329023d19cc974900d76348f9c05d30fdcd0
   bash "$JITSERVE_REPO/scripts/run_multiseed_pair_wsl.sh"
 '
@@ -116,7 +116,7 @@ wsl -d Ubuntu-22.04 -- bash -lc '
 
 > 用**单引号**包裹 `bash -lc` 的整个命令体，确保 `$JITSERVE_REPO` 在 WSL 内（export 之后）才展开；若用双引号，外层 shell 可能提前把它展开为空。
 
-`EXPECT_JITSERVE_SHA` 需换为你实际 checkout 的 JITServe-V1 commit（可用 `git -C "$JITSERVE_REPO" rev-parse HEAD` 获取）；两个仓库的工作树必须 CLEAN，否则脚本在环境校验阶段即退出。
+`EXPECT_JITSERVE_SHA` 请用你实际 checkout 的 JITServe-V1 commit SHA 替换占位符，例如 `git -C "$JITSERVE_REPO" rev-parse HEAD` 的输出（完整 40 位）。**不要照抄任何文档里的历史 SHA**——脚本会做前缀强校验，写死一个过期 commit 会在环境检查阶段直接退出。两个仓库的工作树也必须 CLEAN。
 
 对 **seed 1/2/3/4** 各生成一份独立 Trace，每个 seed 跑 FCFS 与 GMAX 配对，输出到 `bench-results/jitserve/multiseed/`。脚本会：
 
