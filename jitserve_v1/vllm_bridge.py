@@ -194,13 +194,19 @@ def reorder_waiting_by_gmax(
     for request in reversed(reordered):
         queue.prepend_request(request)
 
+    # Number of queue slots whose occupant actually changed (not the number of
+    # candidates considered).  This is the honest "reordered" count.
+    reordered_count = sum(a != b for a, b in zip(original_ids, ordered_ids))
     logger.info(
-        "JITServe GMAX reorder: candidates=%s slots=%s selected=%s before=%s after=%s",
+        "JITServe GMAX reorder: candidates=%s slots=%s selected=%s before=%s after=%s "
+        "reordered_count=%d overhead_ms=%.6f",
         len(head),
         slots,
         batch_ids,
         original_ids,
         ordered_ids,
+        reordered_count,
+        overhead_ms,
     )
     return {
         "enabled": True,

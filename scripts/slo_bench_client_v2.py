@@ -128,15 +128,25 @@ async def send_one(
         error = f"{type(exc).__name__}: {exc}"
 
     finish_time = time.perf_counter()
-    ttft = token_times[0] - client_receive_time if token_times else None
+    first_token = token_times[0] if token_times else None
     intervals = [b - a for a, b in zip(token_times, token_times[1:])]
     tbt_avg = statistics.fmean(intervals) if intervals else None
 
-    # This is NOT scheduler queue time: it spans HTTP response-header arrival to
-    # the first token, which mixes prefill and transport.  The real server-side
-    # queue time comes from per-request metrics below.
+    # Three DISTINCT first-token concepts -- never conflate them:
+    #  1. e2e TTFT from the trace target (the SLO origin): dispatch scheduling
+    #     + transport + server queue + prefill.  This is the user-visible one.
+    #  2. e2e TTFT from actual dispatch: same but without client scheduling delay.
+    #  3. response-header -> first token: what the old `ttft` field measured
+    #     (prefill + streaming transport only).  Kept under an explicit name.
+    # The server's own TTFT is `server_time_to_first_token_ms` (pure engine).
+    e2e_ttft_from_target_ms = (
+        (first_token - target_perf) * 1000.0 if first_token is not None else None
+    )
+    e2e_ttft_from_dispatch_ms = (
+        (first_token - dispatch_time) * 1000.0 if first_token is not None else None
+    )
     response_header_to_first_token_ms = (
-        (token_times[0] - client_receive_time) * 1000.0 if token_times else None
+        (first_token - client_receive_time) * 1000.0 if first_token is not None else None
     )
 
     return {
@@ -148,7 +158,11 @@ async def send_one(
         "wake_time": wake_time,
         "dispatch_time": dispatch_time,
         "client_receive_time": client_receive_time,
-        "first_token_time": token_times[0] if token_times else None,
+        "first_token_time": first_token,
+        # Deprecated: old `ttft` meant response-header -> first token.
+        # Use the explicit e2e_* fields or response_header_to_first_token_ms.
+        "e2e_ttft_from_target_ms": e2e_ttft_from_target_ms,
+        "e2e_ttft_from_dispatch_ms": e2e_ttft_from_dispatch_ms,
         "finish_time": finish_time,
         "deadline_budget": budget,
         "deadline_wall": deadline_wall,
@@ -168,8 +182,10 @@ async def send_one(
         "e2e_from_dispatch_ms": (finish_time - dispatch_time) * 1000.0,
         "prompt_tokens": prompt_tokens,
         "output_tokens": completion_tokens or len(token_times),
-        "ttft": ttft,
-        "tbt_avg": tbt_avg,
+        # tbt_avg is the client-side mean inter-token latency, in seconds.
+        # TPOT (time per output token) differs by at most one token interval;
+        # we keep the raw value and its server counterpart for aggregation.
+        "tbt_avg_ms": tbt_avg * 1000.0 if tbt_avg is not None else None,
         "token_times": token_times,
         "slo_type": "deadline",
         # SLO is evaluated against the trace-scheduled arrival, the same origin
@@ -198,6 +214,18 @@ def summarize(records: list[dict], output: Path) -> dict:
     succeeded = [record for record in records if not record.get("error")]
     met = [record for record in succeeded if record.get("slo_met")]
 
+    # Experiment wall window: first scheduled arrival to last completion.
+    # This is the denominator for all rate metrics.  Using the trace origin
+    # (not wall time of the process) keeps FCFS/GMAX comparable.
+    targets = [r["target_perf"] for r in records if r.get("target_perf") is not None]
+    finishes = [r["finish_time"] for r in records if r.get("finish_time") is not None]
+    duration_s = (max(finishes) - min(targets)) if targets and finishes else None
+    if duration_s is not None and duration_s <= 0:
+        duration_s = None
+
+    total_output = sum(r.get("output_tokens", 0) for r in succeeded)
+    goodput = sum(r.get("output_tokens", 0) for r in met)
+
     def percentile(values: list[float], q: float) -> float | None:
         if not values:
             return None
@@ -214,17 +242,48 @@ def summarize(records: list[dict], output: Path) -> dict:
         "succeeded": len(succeeded),
         "slo_met": len(met),
         "slo_attainment": len(met) / len(succeeded) if succeeded else 0.0,
-        "goodput_tokens": sum(r.get("output_tokens", 0) for r in met),
-        "total_output_tokens": sum(r.get("output_tokens", 0) for r in succeeded),
+        "goodput_tokens": goodput,
+        "total_output_tokens": total_output,
+        # Rate metrics over the measured experiment window.
+        "experiment_duration_s": duration_s,
+        "output_tokens_per_s": total_output / duration_s if duration_s else None,
+        "requests_per_s": len(succeeded) / duration_s if duration_s else None,
+        "goodput_tokens_per_s": goodput / duration_s if duration_s else None,
         "client_scheduling_delay_p95_ms": percentile(
             [r["client_scheduling_delay_ms"] for r in succeeded], 0.95
         ),
         "client_wake_jitter_p95_ms": percentile(
             [r["client_wake_jitter_ms"] for r in succeeded], 0.95
         ),
+        # TTFT: true end-to-end (from trace target) vs server-internal.
+        "e2e_ttft_from_target_p50_ms": percentile(
+            [r["e2e_ttft_from_target_ms"] for r in succeeded
+             if r.get("e2e_ttft_from_target_ms") is not None], 0.50
+        ),
+        "e2e_ttft_from_target_p95_ms": percentile(
+            [r["e2e_ttft_from_target_ms"] for r in succeeded
+             if r.get("e2e_ttft_from_target_ms") is not None], 0.95
+        ),
+        "e2e_ttft_from_dispatch_p95_ms": percentile(
+            [r["e2e_ttft_from_dispatch_ms"] for r in succeeded
+             if r.get("e2e_ttft_from_dispatch_ms") is not None], 0.95
+        ),
+        # Old, explicitly-named field: response header -> first token.
         "response_header_to_first_token_p95_ms": percentile(
             [r["response_header_to_first_token_ms"] for r in succeeded
              if r.get("response_header_to_first_token_ms") is not None], 0.95
+        ),
+        # TPOT / ITL: client-side observed inter-token latency and the
+        # server-reported mean ITL, both at P50 and P95.
+        "client_itl_p50_ms": percentile(
+            [r["tbt_avg_ms"] for r in succeeded if r.get("tbt_avg_ms") is not None], 0.50
+        ),
+        "client_itl_p95_ms": percentile(
+            [r["tbt_avg_ms"] for r in succeeded if r.get("tbt_avg_ms") is not None], 0.95
+        ),
+        "server_mean_itl_p50_ms": percentile(
+            [r["server_mean_itl_ms"] for r in succeeded
+             if r.get("server_mean_itl_ms") is not None], 0.50
         ),
         # Real server-side metrics; null when the server was started without
         # --enable-per-request-metrics.
@@ -236,9 +295,17 @@ def summarize(records: list[dict], output: Path) -> dict:
             [r["server_queue_time_ms"] for r in succeeded
              if r.get("server_queue_time_ms") is not None], 0.95
         ),
+        "server_ttft_p50_ms": percentile(
+            [r["server_time_to_first_token_ms"] for r in succeeded
+             if r.get("server_time_to_first_token_ms") is not None], 0.50
+        ),
         "server_ttft_p95_ms": percentile(
             [r["server_time_to_first_token_ms"] for r in succeeded
              if r.get("server_time_to_first_token_ms") is not None], 0.95
+        ),
+        "server_mean_itl_p95_ms": percentile(
+            [r["server_mean_itl_ms"] for r in succeeded
+             if r.get("server_mean_itl_ms") is not None], 0.95
         ),
         "server_generation_time_p95_ms": percentile(
             [r["server_generation_time_ms"] for r in succeeded

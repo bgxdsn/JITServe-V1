@@ -109,11 +109,30 @@ run_one() {
 
   start_server "$name" "$enabled" "$seed"
   warmup
+
+  # Sample GPU for the whole measured window.  The collector is stopped right
+  # after the client finishes; timestamps let the aggregator clip to the exact
+  # first-arrival -> last-completion interval.
+  local gpu_csv="$RESULTS/${name}_s${seed}_gpu.jsonl"
+  "$PY" "$SCRIPTS/collect_gpu_metrics.py" --output "$gpu_csv" \
+    --interval "${GPU_SAMPLE_INTERVAL:-0.5}" --duration 600 \
+    > "$RESULTS/${name}_s${seed}_gpu_collect.log" 2>&1 &
+  local gpu_pid=$!
+
   cd "$RESULTS"
   "$PY" "$SCRIPTS/slo_bench_client_v2.py" --trace "$trace" --output "$out" \
     --concurrency "$CONCURRENCY" > "$summary"
+  kill "$gpu_pid" 2>/dev/null || true
+  wait "$gpu_pid" 2>/dev/null || true
   cat "$summary"
   stop_server
+
+  # Parse scheduler overhead from this run's server log (GMAX only; for FCFS
+  # the parser produces zero events).
+  "$PY" "$SCRIPTS/parse_scheduler_overhead.py" \
+    --log "$RESULTS/${name}_s${seed}_server.log" \
+    --summary "$summary" --inplace \
+    > "$RESULTS/${name}_s${seed}_overhead.log" 2>&1 || true
 
   "$PY" - "$summary" "$RESULTS/env_meta.json" "$seed" "$trace" \
         "$name" "$enabled" "$CUTOFF" "$RATE" "$COUNT" "$SLACK" \
@@ -143,6 +162,7 @@ summary["load"] = {
 trace_sha256 = hashlib.sha256(trace_path.read_bytes()).hexdigest()
 summary["run"] = {
     "seed": int(seed),
+    "gpu_samples_file": f"{policy}_s{seed}_gpu.jsonl",
     "trace_file": trace_path.name,
     "trace_sha256": trace_sha256,
     "trace_requests": len(trace_rows),
