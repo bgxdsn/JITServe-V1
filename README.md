@@ -23,21 +23,26 @@
 
 ## 实验结果摘要
 
-**最终结论采用 4 seed 交替顺序配对实验（benchmark v2）**：同一负载参数（λ=2.0、40 请求、slack=4.0）、每个 seed 内 FCFS/GMAX 共享同一份 Trace；以 Trace 预定到达时刻为唯一 SLO 起点；服务端排队取真实 per-request `queue_time_ms`；按 seed 奇偶交替启动顺序（1/3 先 FCFS，2/4 先 GMAX）以抵消预热顺序偏差；测量前统一预热 4 次并要求全部成功。8 次运行全部完整性校验通过（40/40 请求、三项指标覆盖率 100%），元数据记录 `jitserve_git_sha = adcbea5`、`jitserve_dirty = false`、`vllm_dirty = false`。
+**最终结论采用 4 seed 交替顺序配对实验（benchmark v2）**：同一负载参数（λ=2.0、40 请求、slack=4.0）、每个 seed 内 FCFS/GMAX 共享同一份 Trace；以 Trace 预定到达时刻为唯一 SLO 起点；服务端排队取真实 per-request `queue_time_ms`；按 seed 奇偶交替启动顺序（1/3 先 FCFS，2/4 先 GMAX）以抵消预热顺序偏差；测量前统一预热 4 次并要求全部成功。8 次运行全部完整性校验通过（40/40 请求、三项指标覆盖率 100%），元数据记录 `jitserve_git_sha = 32787b5`、`vllm_git_sha = f68dc60d`、两树 `dirty = false`。
 
 **4 个 seed 配对均值 [min, max]**：
 
 | 指标 | FCFS | GMAX | 变化 | seed 一致性 |
 | --- | --- | --- | --- | --- |
-| SLO 达成率 | 0.200 [0.100, 0.425] | **0.463 [0.350, 0.600]** | **+26.2 pp** | 4/4 GMAX 更优 |
-| Goodput (tokens) | 800 [320, 1728] | **1856 [1280, 2368]** | **+132.0%** | 4/4 GMAX 更优 |
-| 服务端排队 P50 | 5203 ms [1700, 11353] | **1078 ms [583, 1485]** | **-79.3%** | 4/4 GMAX 更优 |
-| 服务端排队 P95 | 12122 ms [8600, 19223] | 16420 ms [13290, 25073] | **+35.5%** | 4/4 GMAX 更差 |
-| E2E P95 | 15348 ms [11561, 22228] | 21756 ms [17252, 30918] | **+41.7%** | 4/4 GMAX 更差 |
+| SLO 达成率 | 0.269 [0.125, 0.400] | **0.631 [0.500, 0.750]** | **+36.2 pp** | 4/4 GMAX 更优 |
+| Goodput (tokens) | 1136 [448, 1600] | **2816 [2048, 3392]** | **+147.9%** | 4/4 GMAX 更优 |
+| 服务端排队 P50 | 3590 ms [1272, 8669] | **436 ms [86, 838]** | **-87.9%** | 4/4 GMAX 更优 |
+| 服务端排队 P95 | 9221 ms [4385, 15930] | 8997 ms [4786, 19300] | -2.4% | 2/4 GMAX 更优 |
+| E2E P95 | 12617 ms [9016, 18948] | 14406 ms [9136, 25483] | +14.2% | 3/4 GMAX 更差 |
+| 端到端 TTFT P50 | 3654 ms | **505 ms** | **-86.2%** | 4/4 GMAX 更优 |
+| Goodput Tokens/s | 31.5 | **85.8** | **+172.5%** | 4/4 GMAX 更优 |
+| GMAX 调度开销 P50 / P95 | — | **0.076 / 0.172 ms** | 相对 TTFT 改善可忽略 | — |
+
+**其他指标**（完整四张表见 `experiments/results/multiseed/summary_multiseed.md`）：Client/Server ITL P50/P95、Output Tokens/s、Requests/s、候选请求数与实际重排数、GPU Utilization / Memory / Power。GPU 利用率均值 30.3%→32.5%，显存峰值 5734→5742 MiB，功耗均值 41.6→42.2 W。
 
 **结论**：在当前硬件、模型和负载配置下，四个 seed 的收益与尾延迟代价方向一致，显示出较强的实验重复性；但样本规模尚不足以证明统计显著性或推断其他负载下的表现。
 
-可核验数据已全部入库：`experiments/results/multiseed/`（4 份 Trace、8 份逐请求 JSONL、8 份含完整环境元数据的 summary、`summary_multiseed.{md,json}`），以及单 seed 的 `experiments/results/v2/`。每份 summary 含两仓库 SHA、GPU、模型指纹、Python/PyTorch/CUDA 版本、`JITSERVE_ENABLED`/`CUTOFF`、`RATE`/`COUNT`/`SLACK`/并发数、Trace 参数与时间戳，单看一份即可复现。
+可核验数据已全部入库：`experiments/results/multiseed/`（4 份 Trace、8 份逐请求 JSONL、8 份 summary、8 份 GPU 采样 `*_gpu.jsonl`、`summary_multiseed.{md,json}`）。每份 summary 含两仓库 SHA、GPU、模型指纹、版本、策略开关、负载参数、Trace 哈希、调度开销与时间戳，单看一份即可复现。
 
 > v1 benchmark（线程池派发、`deadline_slack` 起点、误用"响应头到首 Token"当排队）的 +20.7%/+12.5pp 已作废，不再作为结论；v1 的低负载、多 seed、消融数据仅作趋势参考，`docs/experiment_report.md` 已加醒目废弃标注。
 

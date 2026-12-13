@@ -1,9 +1,9 @@
 {
-  "vllm_git_sha": "ebaa329023d19cc974900d76348f9c05d30fdcd0",
+  "vllm_git_sha": "f68dc60dca429d100ca378894936db5d16589355",
   "vllm_git_branch": "feature/jitserve-v1-integration",
   "vllm_source_path": "/home/jhb/vllm-opt/vllm-src",
   "vllm_dirty": false,
-  "jitserve_git_sha": "adcbea5790a0ad3c6d658a8e38f6e8f2b536ca72",
+  "jitserve_git_sha": "32787b5c08461cbad2a736890bff35581de6cb48",
   "jitserve_git_branch": "feature/jitserve-v1-integration",
   "jitserve_repo_path": "/mnt/c/Users/13694/WorkBuddy/2026-12-09-22-57-47",
   "jitserve_dirty": false,

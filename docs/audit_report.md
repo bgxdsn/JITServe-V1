@@ -171,7 +171,7 @@
 
 ### 可量化成果
 
-- 在 RTX 5060 8GB + Qwen3-0.6B 上，使用严格计时的 trace-driven benchmark（v2：两策略共享同一 Poisson Trace、以 Trace 预定到达为唯一 SLO 起点、服务端排队取真实 per-request `queue_time_ms`、4 seed 交替启动顺序配对、统一预热并要求全部成功、数据采于干净 commit `adcbea5`）：GMAX 相比原生 FCFS，SLO 达成率 0.200 → 0.463（**+26.2 个百分点**，4/4 seed 更优），Goodput 800 → 1856 tokens（**+132.0%**，4/4 seed 更优），服务端排队 P50 5203 → 1078 ms（**-79.3%**，4/4 seed 更优）；同时服务端排队 P95 与 E2E P95 变差（+35.5% / +41.7%），如实呈现 Goodput 导向调度的尾延迟代价。
+- 在 RTX 5060 8GB + Qwen3-0.6B 上，使用严格计时的 trace-driven benchmark（v2：两策略共享同一 Poisson Trace、以 Trace 预定到达为唯一 SLO 起点、服务端排队取真实 per-request `queue_time_ms`、4 seed 交替启动顺序配对、统一预热并要求全部成功、数据采于干净 commit `32787b5`）：GMAX 相比原生 FCFS，SLO 达成率 0.269 → 0.631（**+36.2 个百分点**，4/4 seed 更优），Goodput 1136 → 2816 tokens（**+147.9%**，4/4 seed 更优），Goodput Tokens/s 31.5 → 85.8（**+172.5%**），端到端 TTFT P50 3654 → 505 ms（**-86.2%**），服务端排队 P50 3590 → 436 ms（**-87.9%**）；同时 E2E P95 变差 +14.2%，如实呈现 Goodput 导向调度的尾延迟代价。GMAX 调度开销仅 P50 0.076 ms / P95 0.172 ms，相对收益可忽略；GPU 利用率与功耗两策略接近，收益来自调度顺序而非更多资源。
 - 客户端调度延迟 P95 约 2 ms（与 P95 抖动同量级），证明请求在 Trace 目标时刻精确发出、无线程池排队；单轮 GMAX 调度计算开销约 0.1 ms 量级。
 - 交付可 `git apply` 的 1087 行源码补丁、49 项单元测试、多张实验图表与完整实验报告。
 

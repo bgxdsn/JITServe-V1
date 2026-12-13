@@ -1,66 +1,186 @@
 {
   "fcfs": {
     "slo_attainment": {
-      "mean": 0.2,
-      "min": 0.1,
-      "max": 0.425,
-      "std": 0.15138251770487457
+      "mean": 0.26875,
+      "min": 0.125,
+      "max": 0.4,
+      "std": 0.11967838846954228
     },
     "goodput_tokens": {
-      "mean": 800.0,
-      "min": 320,
-      "max": 1728,
-      "std": 632.48926209594
+      "mean": 1136.0,
+      "min": 448,
+      "max": 1600,
+      "std": 541.4843795838743
     },
     "server_queue_time_p50_ms": {
-      "mean": 5202.849356624938,
-      "min": 1699.4705379984225,
-      "max": 11352.892730999883,
-      "std": 4227.9257047999645
+      "mean": 3589.5391442500113,
+      "min": 1271.9272469998941,
+      "max": 8668.710406999708,
+      "std": 3478.9226041384213
     },
     "server_queue_time_p95_ms": {
-      "mean": 12121.476078149817,
-      "min": 8600.425866549813,
-      "max": 19222.55304654991,
-      "std": 4818.504887468298
+      "mean": 9221.198694500072,
+      "min": 4384.524046650358,
+      "max": 15930.422427199937,
+      "std": 4895.407794064823
     },
     "e2e_from_target_p95_ms": {
-      "mean": 15348.120785449912,
-      "min": 11560.645937199293,
-      "max": 22227.453379449067,
-      "std": 4845.837176237221
+      "mean": 12616.99644248775,
+      "min": 9016.039019000118,
+      "max": 18947.58249439965,
+      "std": 4495.6683230042245
+    },
+    "e2e_ttft_from_target_p50_ms": {
+      "mean": 3654.4373683750564,
+      "min": 1353.5135175006872,
+      "max": 8733.953633499823
+    },
+    "e2e_ttft_from_target_p95_ms": {
+      "mean": 9285.636791062416,
+      "min": 4449.183990049914,
+      "max": 16011.425860049803
+    },
+    "response_header_to_first_token_p95_ms": {
+      "mean": 9282.081378400027,
+      "min": 4445.243501250252,
+      "max": 16007.653572200252
+    },
+    "server_ttft_p50_ms": {
+      "mean": 39.1774332500745,
+      "min": 37.3244755005544,
+      "max": 43.022546999964106
+    },
+    "server_ttft_p95_ms": {
+      "mean": 68.85593366234842,
+      "min": 64.21183330039638,
+      "max": 72.57073184991896
+    },
+    "client_itl_p50_ms": {
+      "mean": 21.42740854767949,
+      "min": 20.286573807549892,
+      "max": 23.887929388885304
+    },
+    "client_itl_p95_ms": {
+      "mean": 25.46244054068321,
+      "min": 22.885721232647406,
+      "max": 27.392699193505035
+    },
+    "server_mean_itl_p50_ms": {
+      "mean": 21.426515541758718,
+      "min": 20.284287311010054,
+      "max": 23.88147662698733
+    },
+    "server_mean_itl_p95_ms": {
+      "mean": 25.468073617866352,
+      "min": 22.88482677574578,
+      "max": 27.393616777322965
+    },
+    "output_tokens_per_s": {
+      "mean": 165.80636578259754,
+      "min": 146.27393006456464,
+      "max": 178.08480525000604
+    },
+    "requests_per_s": {
+      "mean": 1.1239295228932364,
+      "min": 1.02707295962154,
+      "max": 1.3018956140133933
+    },
+    "goodput_tokens_per_s": {
+      "mean": 31.482086691268176,
+      "min": 12.221506242647473,
+      "max": 43.021744136636656
     }
   },
   "gmax": {
     "slo_attainment": {
-      "mean": 0.4625,
-      "min": 0.35,
-      "max": 0.6,
-      "std": 0.1314977819838292
+      "mean": 0.63125,
+      "min": 0.5,
+      "max": 0.75,
+      "std": 0.10282468899377555
     },
     "goodput_tokens": {
-      "mean": 1856.0,
-      "min": 1280,
-      "max": 2368,
-      "std": 503.9365039367559
+      "mean": 2816.0,
+      "min": 2048,
+      "max": 3392,
+      "std": 629.242931360112
     },
     "server_queue_time_p50_ms": {
-      "mean": 1077.7004960009435,
-      "min": 582.8814635024173,
-      "max": 1484.8772330005886,
-      "std": 374.46957488550487
+      "mean": 435.91484212493015,
+      "min": 85.79266149990872,
+      "max": 838.287529000354,
+      "std": 381.9347403309785
     },
     "server_queue_time_p95_ms": {
-      "mean": 16419.525500024425,
-      "min": 13289.82885464884,
-      "max": 25072.638237099636,
-      "std": 5772.513645275624
+      "mean": 8996.784272625053,
+      "min": 4786.014064899927,
+      "max": 19299.954467400086,
+      "std": 6941.210563304341
     },
     "e2e_from_target_p95_ms": {
-      "mean": 21755.879202786353,
-      "min": 17252.159663299062,
-      "max": 30917.46615534903,
-      "std": 6215.929228014853
+      "mean": 14406.0268866751,
+      "min": 9136.431134400298,
+      "max": 25482.455628499516,
+      "std": 7658.483021146734
+    },
+    "e2e_ttft_from_target_p50_ms": {
+      "mean": 504.98145900019153,
+      "min": 152.5701395003125,
+      "max": 900.0486715003717
+    },
+    "e2e_ttft_from_target_p95_ms": {
+      "mean": 9069.276492400048,
+      "min": 4843.573856999773,
+      "max": 19385.042532299896
+    },
+    "response_header_to_first_token_p95_ms": {
+      "mean": 9063.35433917493,
+      "min": 4837.5908365495425,
+      "max": 19380.010660350534
+    },
+    "server_ttft_p50_ms": {
+      "mean": 38.274740874726376,
+      "min": 35.72746800000459,
+      "max": 41.00522649969207
+    },
+    "server_ttft_p95_ms": {
+      "mean": 63.03549917506642,
+      "min": 52.49454254994815,
+      "max": 77.76567829969281
+    },
+    "client_itl_p50_ms": {
+      "mean": 19.731176840584,
+      "min": 17.628368144166657,
+      "max": 21.472021958823674
+    },
+    "client_itl_p95_ms": {
+      "mean": 23.808856847478804,
+      "min": 18.938726469761598,
+      "max": 27.161615694940032
+    },
+    "server_mean_itl_p50_ms": {
+      "mean": 19.730548151390188,
+      "min": 17.625690893373374,
+      "max": 21.471690343136572
+    },
+    "server_mean_itl_p95_ms": {
+      "mean": 23.808612802653006,
+      "min": 18.93823817065463,
+      "max": 27.16009705706076
+    },
+    "output_tokens_per_s": {
+      "mean": 176.49001253434642,
+      "min": 165.42671125086088,
+      "max": 196.69599969715875
+    },
+    "requests_per_s": {
+      "mean": 1.2029139562376887,
+      "min": 1.0136440640371376,
+      "max": 1.4462941154202849
+    },
+    "goodput_tokens_per_s": {
+      "mean": 85.79930500050456,
+      "min": 51.89857607870145,
+      "max": 118.01759981829525
     }
   },
   "pairs": 4,
@@ -90,16 +210,198 @@
       "higher_is_better": false
     },
     "server_queue_time_p95_ms": {
-      "gmax_better": 0,
-      "gmax_worse": 4,
+      "gmax_better": 2,
+      "gmax_worse": 2,
       "pairs": 4,
       "higher_is_better": false
     },
     "e2e_from_target_p95_ms": {
-      "gmax_better": 0,
-      "gmax_worse": 4,
+      "gmax_better": 1,
+      "gmax_worse": 3,
       "pairs": 4,
       "higher_is_better": false
+    },
+    "e2e_ttft_from_target_p50_ms": {
+      "gmax_better": 4,
+      "gmax_worse": 0,
+      "pairs": 4,
+      "higher_is_better": false
+    },
+    "e2e_ttft_from_target_p95_ms": {
+      "gmax_better": 2,
+      "gmax_worse": 2,
+      "pairs": 4,
+      "higher_is_better": false
+    },
+    "response_header_to_first_token_p95_ms": {
+      "gmax_better": 2,
+      "gmax_worse": 2,
+      "pairs": 4,
+      "higher_is_better": false
+    },
+    "server_ttft_p50_ms": {
+      "gmax_better": 2,
+      "gmax_worse": 2,
+      "pairs": 4,
+      "higher_is_better": false
+    },
+    "server_ttft_p95_ms": {
+      "gmax_better": 3,
+      "gmax_worse": 1,
+      "pairs": 4,
+      "higher_is_better": false
+    },
+    "client_itl_p50_ms": {
+      "gmax_better": 3,
+      "gmax_worse": 1,
+      "pairs": 4,
+      "higher_is_better": false
+    },
+    "client_itl_p95_ms": {
+      "gmax_better": 2,
+      "gmax_worse": 2,
+      "pairs": 4,
+      "higher_is_better": false
+    },
+    "server_mean_itl_p50_ms": {
+      "gmax_better": 3,
+      "gmax_worse": 1,
+      "pairs": 4,
+      "higher_is_better": false
+    },
+    "server_mean_itl_p95_ms": {
+      "gmax_better": 2,
+      "gmax_worse": 2,
+      "pairs": 4,
+      "higher_is_better": false
+    },
+    "output_tokens_per_s": {
+      "gmax_better": 2,
+      "gmax_worse": 2,
+      "pairs": 4,
+      "higher_is_better": true
+    },
+    "requests_per_s": {
+      "gmax_better": 2,
+      "gmax_worse": 2,
+      "pairs": 4,
+      "higher_is_better": true
+    },
+    "goodput_tokens_per_s": {
+      "gmax_better": 4,
+      "gmax_worse": 0,
+      "pairs": 4,
+      "higher_is_better": true
+    }
+  },
+  "gmax_overhead": {
+    "candidates_p95": {
+      "mean": 8.2375,
+      "min": 4.25,
+      "max": 14.0,
+      "samples": 4
+    },
+    "reordered_count_p50": {
+      "mean": 5.0,
+      "min": 3.0,
+      "max": 11.0,
+      "samples": 4
+    },
+    "reordered_count_p95": {
+      "mean": 7.887499999999999,
+      "min": 4.0,
+      "max": 13.849999999999998,
+      "samples": 4
+    },
+    "overhead_ms_p50": {
+      "mean": 0.075951625,
+      "min": 0.056722,
+      "max": 0.121629,
+      "samples": 4
+    },
+    "overhead_ms_p95": {
+      "mean": 0.17196719999999996,
+      "min": 0.1431849999999999,
+      "max": 0.18897509999999995,
+      "samples": 4
+    },
+    "overhead_ms_p100": {
+      "mean": 0.2242615,
+      "min": 0.212947,
+      "max": 0.247291,
+      "samples": 4
+    }
+  },
+  "gpu": {
+    "util_mean": {
+      "fcfs": [
+        24.59016393442623,
+        31.96923076923077,
+        31.8,
+        32.950819672131146
+      ],
+      "gmax": [
+        36.95454545454545,
+        35.557377049180324,
+        27.11764705882353,
+        30.393939393939394
+      ]
+    },
+    "util_p95": {
+      "fcfs": [
+        33.8,
+        43.7,
+        48.9,
+        45.9
+      ],
+      "gmax": [
+        48.75,
+        43.9,
+        42.2,
+        45.6
+      ]
+    },
+    "mem_mean": {
+      "fcfs": [
+        5734.0,
+        5734.0,
+        5734.0,
+        5734.0
+      ],
+      "gmax": [
+        5734.0,
+        5734.0,
+        5734.0,
+        5758.0
+      ]
+    },
+    "mem_peak": {
+      "fcfs": [
+        5734.0,
+        5734.0,
+        5734.0,
+        5734.0
+      ],
+      "gmax": [
+        5734.0,
+        5734.0,
+        5734.0,
+        5768.0
+      ]
+    },
+    "power_mean": {
+      "fcfs": [
+        39.86409836065574,
+        41.61169230769231,
+        42.128,
+        42.70704918032787
+      ],
+      "gmax": [
+        44.835,
+        42.53573770491803,
+        40.69156862745098,
+        40.880606060606056
+      ]
     }
   }
 }
